@@ -1,8 +1,16 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import L from "leaflet";
-import { Database, Layers, MapPin, Moon, Search, Sun, Compass } from "lucide-react";
+import * as maplibregl from "maplibre-gl";
+import {
+  Compass,
+  Database,
+  Layers,
+  MapPin,
+  Moon,
+  Search,
+  Sun,
+} from "lucide-react";
 import type { AnyAsset, CombinedRiskLevel } from "@/types/ibpr";
 import { useAppData } from "@/context/AppDataContext";
 import { AssetDrawer, type DrawerTab } from "@/components/AssetDrawer";
@@ -12,82 +20,81 @@ import {
   type CartoLayerData,
 } from "@/components/CartoLayerModal";
 
+type CartoTheme = "positron" | "darkmatter" | "voyager";
+
 const LS_CARTO_LAYERS = "kai_ibpr_v1_carto_layers";
 const LS_CARTO_URL = "kai_ibpr_v1_carto_url";
 const LS_CARTO_TOKEN = "kai_ibpr_v1_carto_token";
 
-type CartoTheme = "positron" | "darkmatter" | "voyager";
-
-function createAssetDivIcon(asset: AnyAsset, bgColor: string, isShortage: boolean) {
-  const size = asset.type === "stasiun" ? 24 : 22;
-  const ring = isShortage ? "box-shadow:0 0 0 3px rgba(220,38,38,0.28),0 2px 6px rgba(15,23,42,0.35);" : "box-shadow:0 2px 6px rgba(15,23,42,0.35);";
-
-  if (asset.type === "stasiun") {
-    // Rounded Square + Train icon
-    return L.divIcon({
-      className: "custom-div-icon",
-      iconSize: [size, size],
-      iconAnchor: [size / 2, size / 2],
-      html: `<div style="width:${size}px;height:${size}px;border-radius:6px;background:${bgColor};border:2px solid #ffffff;display:flex;align-items:center;justify-content:center;${ring}">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-          <rect x="4" y="3" width="16" height="16" rx="2"/><path d="M4 11h16"/><path d="M12 3v8"/><path d="m8 19-2 3"/><path d="m18 22-2-3"/><path d="M8 15h.01"/><path d="M16 15h.01"/>
-        </svg>
-      </div>`,
-    });
-  }
-
-  if (asset.type === "jpl") {
-    // Diamond + Crossing Gate X icon
-    return L.divIcon({
-      className: "custom-div-icon",
-      iconSize: [size, size],
-      iconAnchor: [size / 2, size / 2],
-      html: `<div style="width:${size}px;height:${size}px;display:flex;align-items:center;justify-content:center;">
-        <div style="width:18px;height:18px;transform:rotate(45deg);border-radius:4px;background:${bgColor};border:2px solid #ffffff;display:flex;align-items:center;justify-content:center;${ring}">
-          <svg style="transform:rotate(-45deg)" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round">
-            <path d="M6 6l12 12"/><path d="M18 6L6 18"/>
-          </svg>
-        </div>
-      </div>`,
-    });
-  }
-
-  // Rumah Singgah / Griya Karya: Circle + Home icon
-  return L.divIcon({
-    className: "custom-div-icon",
-    iconSize: [size, size],
-    iconAnchor: [size / 2, size / 2],
-    html: `<div style="width:${size}px;height:${size}px;border-radius:999px;background:${bgColor};border:2px solid #ffffff;display:flex;align-items:center;justify-content:center;${ring}">
-      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/><path d="M9 20v-6h6v6"/>
-      </svg>
-    </div>`,
-  });
-}
-
-const CARTO_TILES: Record<
+const CARTO_GL_STYLES: Record<
   CartoTheme,
-  { label: string; url: string; attr: string; bg: string }
+  { label: string; styleUrl: string; bg: string }
 > = {
   positron: {
     label: "Positron (Terang)",
-    url: "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png",
-    attr: "&copy; OpenStreetMap &copy; CARTO",
+    styleUrl: "https://basemaps.cartocdn.com/gl/positron-gl-style/style.json",
     bg: "bg-slate-100",
   },
   darkmatter: {
     label: "Dark Matter (Gelap)",
-    url: "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
-    attr: "&copy; OpenStreetMap &copy; CARTO",
+    styleUrl: "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json",
     bg: "bg-slate-950",
   },
   voyager: {
     label: "Voyager (Berwarna)",
-    url: "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png",
-    attr: "&copy; OpenStreetMap &copy; CARTO",
+    styleUrl: "https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json",
     bg: "bg-sky-50",
   },
 };
+
+function createMarkerElement(asset: AnyAsset, bgColor: string, isShortage: boolean) {
+  const size = asset.type === "stasiun" ? 24 : 22;
+  const ring = isShortage
+    ? "box-shadow:0 0 0 3px rgba(220,38,38,0.32),0 2px 6px rgba(15,23,42,0.38);"
+    : "box-shadow:0 2px 6px rgba(15,23,42,0.35);";
+
+  const wrapper = document.createElement("div");
+  wrapper.style.width = `${size}px`;
+  wrapper.style.height = `${size}px`;
+  wrapper.style.cursor = "pointer";
+  wrapper.title = `${asset.name} (${asset.daop})`;
+
+  if (asset.type === "stasiun") {
+    wrapper.innerHTML = `<div style="width:${size}px;height:${size}px;border-radius:6px;background:${bgColor};border:2px solid #ffffff;display:flex;align-items:center;justify-content:center;${ring}">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="3" width="16" height="16" rx="2"/><path d="M4 11h16"/><path d="M12 3v8"/><path d="m8 19-2 3"/><path d="m18 22-2-3"/><path d="M8 15h.01"/><path d="M16 15h.01"/>
+      </svg>
+    </div>`;
+    return wrapper;
+  }
+
+  if (asset.type === "jpl") {
+    wrapper.innerHTML = `<div style="width:${size}px;height:${size}px;display:flex;align-items:center;justify-content:center;">
+      <div style="width:18px;height:18px;transform:rotate(45deg);border-radius:4px;background:${bgColor};border:2px solid #ffffff;display:flex;align-items:center;justify-content:center;${ring}">
+        <svg style="transform:rotate(-45deg)" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round">
+          <path d="M6 6l12 12"/><path d="M18 6L6 18"/>
+        </svg>
+      </div>
+    </div>`;
+    return wrapper;
+  }
+
+  wrapper.innerHTML = `<div style="width:${size}px;height:${size}px;border-radius:999px;background:${bgColor};border:2px solid #ffffff;display:flex;align-items:center;justify-content:center;${ring}">
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/><path d="M9 20v-6h6v6"/>
+    </svg>
+  </div>`;
+  return wrapper;
+}
+
+function extendBoundsFromCoords(bounds: maplibregl.LngLatBounds, coords: unknown) {
+  if (!Array.isArray(coords)) return;
+  if (typeof coords[0] === "number" && typeof coords[1] === "number") {
+    bounds.extend([coords[0], coords[1]]);
+    return;
+  }
+  coords.forEach((c) => extendBoundsFromCoords(bounds, c));
+}
 
 export default function MapView({ initialAssetId }: { initialAssetId?: string | null }) {
   const {
@@ -101,17 +108,12 @@ export default function MapView({ initialAssetId }: { initialAssetId?: string | 
   } = useAppData();
 
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
-  const mapRef = useRef<L.Map | null>(null);
-  const tileLayerRef = useRef<L.TileLayer | null>(null);
-  const jalurLayerRef = useRef<L.LayerGroup | null>(null);
-  const markerLayerRef = useRef<L.LayerGroup | null>(null);
-  const cartoLayerGroupRef = useRef<L.LayerGroup | null>(null);
+  const mapRef = useRef<maplibregl.Map | null>(null);
+  const markersRef = useRef<maplibregl.Marker[]>([]);
+  const hoverPopupRef = useRef<maplibregl.Popup | null>(null);
 
-  const [cartoModalOpen, setCartoModalOpen] = useState(false);
-  const [cartoBaseUrl, setCartoBaseUrl] = useState("");
-  const [cartoToken, setCartoToken] = useState("");
-  const [cartoLayers, setCartoLayers] = useState<CartoLayerData[]>([]);
-
+  const [mapReady, setMapReady] = useState(false);
+  const [styleVersion, setStyleVersion] = useState(0);
   const [theme, setTheme] = useState<CartoTheme>("voyager");
   const [showJalur, setShowJalur] = useState(true);
   const [showStasiun, setShowStasiun] = useState(true);
@@ -127,37 +129,57 @@ export default function MapView({ initialAssetId }: { initialAssetId?: string | 
   const [drawerTab, setDrawerTab] = useState<DrawerTab>("ibpr");
   const [activeCardAsset, setActiveCardAsset] = useState<AnyAsset | null>(null);
 
-  // Initialize Leaflet map once
+  const [cartoModalOpen, setCartoModalOpen] = useState(false);
+  const [cartoBaseUrl, setCartoBaseUrl] = useState("https://gcp-asia-northeast1.api.carto.com");
+  const [cartoToken, setCartoToken] = useState("");
+  const [cartoLayers, setCartoLayers] = useState<CartoLayerData[]>([]);
+  const [cartoEnvConfigured, setCartoEnvConfigured] = useState(false);
+
+  // Initialize MapLibre GL JS with CARTO 3 Vector Style
   useEffect(() => {
     if (!mapContainerRef.current || mapRef.current) return;
 
-    const map = L.map(mapContainerRef.current, {
-      center: [-6.8, 107.6],
-      zoom: 7,
-      preferCanvas: true,
+    const map = new maplibregl.Map({
+      container: mapContainerRef.current,
+      style: CARTO_GL_STYLES.voyager.styleUrl,
+      center: [107.6, -6.8],
+      zoom: 6.5,
+      pitch: 0,
     });
 
-    const tile = L.tileLayer(CARTO_TILES.voyager.url, {
-      attribution: CARTO_TILES.voyager.attr,
-      maxZoom: 19,
-      subdomains: "abcd",
-    }).addTo(map);
+    map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "bottom-right");
 
-    const jalurGroup = L.layerGroup().addTo(map);
-    const cartoGroup = L.layerGroup().addTo(map);
-    const markerGroup = L.layerGroup().addTo(map);
+    hoverPopupRef.current = new maplibregl.Popup({
+      closeButton: false,
+      closeOnClick: false,
+      offset: 14,
+    });
+
+    map.on("load", () => {
+      setMapReady(true);
+      setStyleVersion((v) => v + 1);
+    });
+
+    map.on("style.load", () => {
+      setStyleVersion((v) => v + 1);
+    });
 
     mapRef.current = map;
-    tileLayerRef.current = tile;
-    jalurLayerRef.current = jalurGroup;
-    cartoLayerGroupRef.current = cartoGroup;
-    markerLayerRef.current = markerGroup;
 
     return () => {
+      markersRef.current.forEach((m) => m.remove());
+      markersRef.current = [];
       map.remove();
       mapRef.current = null;
     };
   }, []);
+
+  // Switch CARTO 3 Vector Basemap Theme
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    map.setStyle(CARTO_GL_STYLES[theme].styleUrl);
+  }, [theme, mapReady]);
 
   const fetchCartoLayerData = useCallback(
     async (
@@ -189,10 +211,20 @@ export default function MapView({ initialAssetId }: { initialAssetId?: string | 
     [cartoBaseUrl, cartoToken]
   );
 
-  // Load saved CARTO 3 layer configs from localStorage
+  // Check CARTO 3 env status & load saved CARTO 3 layers
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const savedUrl = localStorage.getItem(LS_CARTO_URL) || "";
+    fetch("/api/carto", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((d) => {
+        if (d.ok) {
+          setCartoEnvConfigured(Boolean(d.configured));
+          if (d.envBaseUrl) setCartoBaseUrl(d.envBaseUrl);
+        }
+      })
+      .catch(() => {});
+
+    const savedUrl = localStorage.getItem(LS_CARTO_URL) || "https://gcp-asia-northeast1.api.carto.com";
     const savedToken = localStorage.getItem(LS_CARTO_TOKEN) || "";
     setCartoBaseUrl(savedUrl);
     setCartoToken(savedToken);
@@ -220,85 +252,179 @@ export default function MapView({ initialAssetId }: { initialAssetId?: string | 
     localStorage.setItem(LS_CARTO_LAYERS, JSON.stringify(configs));
   };
 
-  // Render CARTO 3 GeoJSON layers
+  // Sync Jalur Rel GeoJSON layer onto MapLibre
   useEffect(() => {
-    const group = cartoLayerGroupRef.current;
-    if (!group) return;
-    group.clearLayers();
+    const map = mapRef.current;
+    if (!map || !map.isStyleLoaded()) return;
+
+    const sourceId = "jalur-rel-source";
+    const activeLayerId = "jalur-rel-active";
+    const inactiveLayerId = "jalur-rel-inactive";
+
+    const filtered = showJalur
+      ? daopFilter === "ALL"
+        ? jalurList
+        : jalurList.filter((j) => j.daop === daopFilter)
+      : [];
+
+    const geojson: GeoJSON.FeatureCollection = {
+      type: "FeatureCollection",
+      features: filtered.map((seg) => {
+        const isAktif =
+          seg.status.toLowerCase().includes("aktif") &&
+          !seg.status.toLowerCase().includes("non");
+        return {
+          type: "Feature",
+          properties: {
+            id: seg.id,
+            lintas: seg.lintas,
+            petak1: seg.petak1,
+            petak2: seg.petak2,
+            kmStart: seg.kmStart,
+            kmEnd: seg.kmEnd,
+            daop: seg.daop,
+            status: seg.status,
+            tqi: seg.tqi,
+            aktif: isAktif ? 1 : 0,
+          },
+          geometry: {
+            type: "LineString",
+            coordinates: [
+              [seg.coords[0][1], seg.coords[0][0]],
+              [seg.coords[1][1], seg.coords[1][0]],
+            ],
+          },
+        };
+      }),
+    };
+
+    const existing = map.getSource(sourceId) as maplibregl.GeoJSONSource | undefined;
+    if (existing) {
+      existing.setData(geojson);
+    } else {
+      map.addSource(sourceId, { type: "geojson", data: geojson });
+      map.addLayer({
+        id: inactiveLayerId,
+        type: "line",
+        source: sourceId,
+        filter: ["==", ["get", "aktif"], 0],
+        paint: {
+          "line-color": "#94a3b8",
+          "line-width": 2,
+          "line-opacity": 0.55,
+          "line-dasharray": [3, 3],
+        },
+      });
+      map.addLayer({
+        id: activeLayerId,
+        type: "line",
+        source: sourceId,
+        filter: ["==", ["get", "aktif"], 1],
+        paint: {
+          "line-color": "#2563eb",
+          "line-width": 2.8,
+          "line-opacity": 0.82,
+        },
+      });
+
+      [activeLayerId, inactiveLayerId].forEach((lid) => {
+        map.on("click", lid, (e) => {
+          const f = e.features?.[0];
+          if (!f?.properties) return;
+          const p = f.properties;
+          new maplibregl.Popup()
+            .setLngLat(e.lngLat)
+            .setHTML(
+              `<div style="padding:10px;font-size:11px"><b>${p.lintas}</b><br/>Petak: ${p.petak1} - ${p.petak2}<br/>KM ${p.kmStart} - ${p.kmEnd} | ${p.daop}<br/>Status: ${p.status} | TQI: ${p.tqi}</div>`
+            )
+            .addTo(map);
+        });
+        map.on("mouseenter", lid, () => {
+          map.getCanvas().style.cursor = "pointer";
+        });
+        map.on("mouseleave", lid, () => {
+          map.getCanvas().style.cursor = "";
+        });
+      });
+    }
+  }, [jalurList, showJalur, daopFilter, styleVersion]);
+
+  // Sync CARTO 3 GeoJSON layers onto MapLibre
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !map.isStyleLoaded()) return;
+
+    // Remove stale carto layers first
+    const style = map.getStyle();
+    if (style?.layers) {
+      style.layers.forEach((l) => {
+        if (l.id.startsWith("carto-lyr-")) {
+          if (map.getLayer(l.id)) map.removeLayer(l.id);
+        }
+      });
+    }
+    if (style?.sources) {
+      Object.keys(style.sources).forEach((sId) => {
+        if (sId.startsWith("carto-src-") && map.getSource(sId)) {
+          map.removeSource(sId);
+        }
+      });
+    }
 
     cartoLayers.forEach((layer) => {
       if (!layer.visible || !layer.geojson) return;
-      const gj = L.geoJSON(layer.geojson, {
-        style: () => ({
-          color: layer.color,
-          weight: 2.5,
-          opacity: 0.9,
-          fillColor: layer.color,
-          fillOpacity: 0.25,
-        }),
-        pointToLayer: (_feature, latlng) =>
-          L.circleMarker(latlng, {
-            radius: 6,
-            fillColor: layer.color,
-            color: "#ffffff",
-            weight: 1.5,
-            fillOpacity: 0.9,
-          }),
-        onEachFeature: (feature, leafletLayer) => {
-          const props = feature.properties || {};
-          const entries = Object.entries(props).slice(0, 8);
-          const rows = entries
-            .map(([k, v]) => `<div><b>${k}:</b> ${String(v ?? "-")}</div>`)
-            .join("");
-          leafletLayer.bindPopup(
-            `<div style="padding:10px;font-size:11px"><div style="font-weight:700;margin-bottom:4px;color:${layer.color}">${layer.name} (CARTO 3)</div>${rows || "Tidak ada atribut"}</div>`
-          );
+      const srcId = `carto-src-${layer.id}`;
+      map.addSource(srcId, { type: "geojson", data: layer.geojson });
+
+      const fillId = `carto-lyr-fill-${layer.id}`;
+      const lineId = `carto-lyr-line-${layer.id}`;
+      const ptId = `carto-lyr-pt-${layer.id}`;
+
+      map.addLayer({
+        id: fillId,
+        type: "fill",
+        source: srcId,
+        filter: ["==", ["geometry-type"], "Polygon"],
+        paint: { "fill-color": layer.color, "fill-opacity": 0.25 },
+      });
+      map.addLayer({
+        id: lineId,
+        type: "line",
+        source: srcId,
+        filter: ["==", ["geometry-type"], "LineString"],
+        paint: { "line-color": layer.color, "line-width": 2.5, "line-opacity": 0.9 },
+      });
+      map.addLayer({
+        id: ptId,
+        type: "circle",
+        source: srcId,
+        filter: ["==", ["geometry-type"], "Point"],
+        paint: {
+          "circle-radius": 6,
+          "circle-color": layer.color,
+          "circle-stroke-color": "#ffffff",
+          "circle-stroke-width": 1.5,
         },
       });
-      gj.addTo(group);
-    });
-  }, [cartoLayers]);
 
-  // Switch CartoDB Basemap theme
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map) return;
-    if (tileLayerRef.current) {
-      map.removeLayer(tileLayerRef.current);
-    }
-    const cfg = CARTO_TILES[theme];
-    tileLayerRef.current = L.tileLayer(cfg.url, {
-      attribution: cfg.attr,
-      maxZoom: 19,
-      subdomains: "abcd",
-    }).addTo(map);
-  }, [theme]);
-
-  // Render Jalur Rel layer
-  useEffect(() => {
-    const group = jalurLayerRef.current;
-    if (!group) return;
-    group.clearLayers();
-    if (!showJalur) return;
-
-    const filtered =
-      daopFilter === "ALL" ? jalurList : jalurList.filter((j) => j.daop === daopFilter);
-
-    filtered.forEach((seg) => {
-      const isAktif = seg.status.toLowerCase().includes("aktif") && !seg.status.toLowerCase().includes("non");
-      const poly = L.polyline(seg.coords, {
-        color: isAktif ? "#2563eb" : "#94a3b8",
-        weight: isAktif ? 3 : 2,
-        opacity: isAktif ? 0.78 : 0.45,
-        dashArray: isAktif ? undefined : "5, 5",
+      [fillId, lineId, ptId].forEach((lid) => {
+        map.on("click", lid, (e) => {
+          const f = e.features?.[0];
+          const props = f?.properties || {};
+          const rows = Object.entries(props)
+            .slice(0, 8)
+            .map(([k, v]) => `<div><b>${k}:</b> ${String(v ?? "-")}</div>`)
+            .join("");
+          new maplibregl.Popup()
+            .setLngLat(e.lngLat)
+            .setHTML(
+              `<div style="padding:10px;font-size:11px"><div style="font-weight:700;margin-bottom:4px;color:${layer.color}">${layer.name} (CARTO 3)</div>${rows || "Tidak ada atribut"}</div>`
+            )
+            .addTo(map);
+        });
       });
-      poly.bindTooltip(
-        `<div style="font-size:11px"><b>${seg.lintas}</b><br/>Petak: ${seg.petak1} - ${seg.petak2}<br/>KM ${seg.kmStart} - ${seg.kmEnd} | ${seg.daop}<br/>Status: ${seg.status} | TQI: ${seg.tqi}</div>`,
-        { sticky: true }
-      );
-      poly.addTo(group);
     });
-  }, [jalurList, showJalur, daopFilter]);
+  }, [cartoLayers, styleVersion]);
 
   const filteredAssets = useMemo(() => {
     const q = searchText.trim().toLowerCase();
@@ -335,11 +461,13 @@ export default function MapView({ initialAssetId }: { initialAssetId?: string | 
     getAssetRisk,
   ]);
 
-  // Render Asset Markers with distinct icons (Stasiun, JPL, Rumah Singgah) & shortage-based colors
+  // Render Asset Markers with distinct SVG icons & shortage-based colors
   useEffect(() => {
-    const group = markerLayerRef.current;
-    if (!group) return;
-    group.clearLayers();
+    const map = mapRef.current;
+    if (!map) return;
+
+    markersRef.current.forEach((m) => m.remove());
+    markersRef.current = [];
 
     filteredAssets.forEach((asset) => {
       const risk = getAssetRisk(asset);
@@ -347,34 +475,37 @@ export default function MapView({ initialAssetId }: { initialAssetId?: string | 
       const isUnattendedJpl =
         asset.type === "jpl" && asset.guardStatus.toLowerCase().includes("tidak dijaga");
 
-      // Color priority based on personnel shortage
-      let markerColor = "#16a34a"; // Green: personel cukup
-      if (isShortage) {
-        markerColor = "#dc2626"; // Red: kekurangan personel
-      } else if (isUnattendedJpl) {
-        markerColor = "#d97706"; // Amber: JPL tidak dijaga
-      } else if (asset.type === "rumah_istirahat") {
-        markerColor = "#0d9488"; // Teal: Rumah Singgah / Griya Karya
-      }
+      let markerColor = "#16a34a";
+      if (isShortage) markerColor = "#dc2626";
+      else if (isUnattendedJpl) markerColor = "#d97706";
+      else if (asset.type === "rumah_istirahat") markerColor = "#0d9488";
 
-      const marker = L.marker([asset.lat, asset.lon], {
-        icon: createAssetDivIcon(asset, markerColor, isShortage),
-      });
-
+      const el = createMarkerElement(asset, markerColor, isShortage);
       const shortageLine = isShortage
         ? `<br/><span style="color:#dc2626;font-weight:700">⚠ Kekurangan ${risk.shortageTotal} personel</span>`
         : `<br/><span style="color:#15803d">Personel tercukupi</span>`;
 
-      marker.bindTooltip(
-        `<div style="font-size:11px"><b>${asset.name}</b><br/>${asset.daop} &middot; Milik: ${asset.ownership}${shortageLine}</div>`,
-        { direction: "top", offset: [0, -8] }
-      );
-
-      marker.on("click", () => {
+      el.addEventListener("mouseenter", () => {
+        hoverPopupRef.current
+          ?.setLngLat([asset.lon, asset.lat])
+          .setHTML(
+            `<div style="padding:8px 10px;font-size:11px"><b>${asset.name}</b><br/>${asset.daop} &middot; Milik: ${asset.ownership}${shortageLine}</div>`
+          )
+          .addTo(map);
+      });
+      el.addEventListener("mouseleave", () => {
+        hoverPopupRef.current?.remove();
+      });
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
         setActiveCardAsset(asset);
       });
 
-      marker.addTo(group);
+      const marker = new maplibregl.Marker({ element: el })
+        .setLngLat([asset.lon, asset.lat])
+        .addTo(map);
+
+      markersRef.current.push(marker);
     });
   }, [filteredAssets, getAssetRisk]);
 
@@ -383,7 +514,7 @@ export default function MapView({ initialAssetId }: { initialAssetId?: string | 
     if (!initialAssetId || allAssets.length === 0 || !mapRef.current) return;
     const found = allAssets.find((a) => a.id === initialAssetId);
     if (found) {
-      mapRef.current.setView([found.lat, found.lon], 14);
+      mapRef.current.flyTo({ center: [found.lon, found.lat], zoom: 14 });
       setActiveCardAsset(found);
       setSelectedAsset(found);
       setDrawerTab("ibpr");
@@ -400,7 +531,7 @@ export default function MapView({ initialAssetId }: { initialAssetId?: string | 
 
   const flyToAsset = (asset: AnyAsset) => {
     if (mapRef.current) {
-      mapRef.current.setView([asset.lat, asset.lon], 14, { animate: true });
+      mapRef.current.flyTo({ center: [asset.lon, asset.lat], zoom: 14, essential: true });
     }
     setActiveCardAsset(asset);
     setSearchText("");
@@ -410,8 +541,8 @@ export default function MapView({ initialAssetId }: { initialAssetId?: string | 
 
   return (
     <div className="relative h-[calc(100vh-3.5rem)] w-full overflow-hidden">
-      {/* Map Container */}
-      <div ref={mapContainerRef} className={`h-full w-full ${CARTO_TILES[theme].bg}`} />
+      {/* MapLibre + CARTO 3 Container */}
+      <div ref={mapContainerRef} className={`h-full w-full ${CARTO_GL_STYLES[theme].bg}`} />
 
       {/* Top Left Search & Filters Panel */}
       <div className="absolute left-3 top-3 z-20 flex w-[calc(100%-1.5rem)] max-w-sm flex-col gap-2">
@@ -523,20 +654,25 @@ export default function MapView({ initialAssetId }: { initialAssetId?: string | 
 
           <div className="mt-2 flex items-center justify-between text-[10px] text-slate-500">
             <span>Menampilkan {filteredAssets.length} titik aset</span>
-            <span className="flex items-center gap-1">
-              <Layers className="h-3 w-3" /> CartoDB Basemap
+            <span className="flex items-center gap-1 font-semibold text-violet-700">
+              <Layers className="h-3 w-3" /> CARTO 3 Vector GL
             </span>
           </div>
         </div>
       </div>
 
-      {/* Top Right CartoDB 3-Theme Switcher & CARTO 3 Layers */}
+      {/* Top Right CARTO 3 Workspace + 3-Theme Switcher */}
       <div className="absolute right-3 top-3 z-20 flex flex-wrap items-center gap-1.5">
         <button
           onClick={() => setCartoModalOpen(true)}
           className="flex items-center gap-1.5 rounded-2xl border border-violet-200 bg-white/95 px-3 py-2 text-xs font-bold text-violet-800 shadow-lg backdrop-blur hover:bg-violet-50"
-          title="Hubungkan Dataset & SQL Layer CARTO 3"
+          title="Hubungkan Dataset & SQL Layer CARTO 3 (gcp-asia-northeast1 · carto_dw)"
         >
+          <span
+            className={`h-2 w-2 rounded-full ${
+              cartoEnvConfigured || cartoToken ? "bg-emerald-500" : "bg-amber-400"
+            }`}
+          />
           <Database className="h-3.5 w-3.5 text-violet-600" />
           CARTO 3 ({cartoLayers.filter((l) => l.visible).length})
         </button>
@@ -605,9 +741,9 @@ export default function MapView({ initialAssetId }: { initialAssetId?: string | 
         </div>
       </div>
 
-      {/* Clicked Asset Floating Action Card with 3 Required Buttons (IBPR, Personel, Fasilitas) */}
+      {/* Clicked Asset Floating Action Card */}
       {activeCardAsset && activeCardRisk && (
-        <div className="absolute bottom-4 right-3 z-20 w-[calc(100%-1.5rem)] max-w-sm rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl">
+        <div className="absolute bottom-4 right-14 z-20 w-[calc(100%-4.5rem)] max-w-sm rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl">
           <div className="flex items-start justify-between gap-2">
             <div>
               <div className="flex flex-wrap items-center gap-1.5">
@@ -732,9 +868,14 @@ export default function MapView({ initialAssetId }: { initialAssetId?: string | 
         onZoomToLayer={(id) => {
           const found = cartoLayers.find((l) => l.id === id);
           if (!found?.geojson || !mapRef.current) return;
-          const b = L.geoJSON(found.geojson).getBounds();
-          if (b.isValid()) {
-            mapRef.current.fitBounds(b, { padding: [30, 30] });
+          const bounds = new maplibregl.LngLatBounds();
+          found.geojson.features.forEach((f) => {
+            if (f.geometry && "coordinates" in f.geometry) {
+              extendBoundsFromCoords(bounds, f.geometry.coordinates);
+            }
+          });
+          if (!bounds.isEmpty()) {
+            mapRef.current.fitBounds(bounds, { padding: 40 });
             setCartoModalOpen(false);
           }
         }}

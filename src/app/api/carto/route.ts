@@ -16,7 +16,9 @@ export async function GET(req: NextRequest) {
   }
 
   const hasEnvToken = Boolean(process.env.CARTO_ACCESS_TOKEN?.trim());
-  const envBaseUrl = normalizeBaseUrl(process.env.CARTO_API_BASE_URL);
+  const envBaseUrl =
+    normalizeBaseUrl(process.env.CARTO_API_BASE_URL) ||
+    "https://gcp-asia-northeast1.api.carto.com";
   const defaultConnection = process.env.CARTO_CONNECTION_NAME?.trim() || "carto_dw";
 
   return NextResponse.json({
@@ -24,7 +26,7 @@ export async function GET(req: NextRequest) {
     configured: Boolean(hasEnvToken && envBaseUrl),
     hasEnvToken,
     hasEnvBaseUrl: Boolean(envBaseUrl),
-    envBaseUrl: envBaseUrl || "",
+    envBaseUrl,
     defaultConnection,
   });
 }
@@ -43,7 +45,11 @@ export async function POST(req: NextRequest) {
     const connection = String(
       body.connection || process.env.CARTO_CONNECTION_NAME || "carto_dw"
     ).trim();
-    const baseUrl = normalizeBaseUrl(body.apiBaseUrl || process.env.CARTO_API_BASE_URL);
+    const baseUrl = normalizeBaseUrl(
+      body.apiBaseUrl ||
+        process.env.CARTO_API_BASE_URL ||
+        "https://gcp-asia-northeast1.api.carto.com"
+    );
     const accessToken = String(
       body.accessToken || process.env.CARTO_ACCESS_TOKEN || ""
     ).trim();

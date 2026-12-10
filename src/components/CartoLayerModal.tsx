@@ -168,7 +168,7 @@ export function CartoLayerModal({
                   type="url"
                   value={draftBaseUrl}
                   onChange={(e) => setDraftBaseUrl(e.target.value)}
-                  placeholder={envStatus?.envBaseUrl || "https://gcp-us-east1.api.carto.com"}
+                  placeholder={envStatus?.envBaseUrl || "https://gcp-asia-northeast1.api.carto.com"}
                   className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5"
                 />
               </label>
