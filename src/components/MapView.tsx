@@ -1,11 +1,20 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import L from "leaflet";
-import { Layers, MapPin, Moon, Search, Sun, Compass } from "lucide-react";
+import { Database, Layers, MapPin, Moon, Search, Sun, Compass } from "lucide-react";
 import type { AnyAsset, CombinedRiskLevel } from "@/types/ibpr";
 import { useAppData } from "@/context/AppDataContext";
 import { AssetDrawer, type DrawerTab } from "@/components/AssetDrawer";
+import {
+  CartoLayerModal,
+  type CartoLayerConfig,
+  type CartoLayerData,
+} from "@/components/CartoLayerModal";
+
+const LS_CARTO_LAYERS = "kai_ibpr_v1_carto_layers";
+const LS_CARTO_URL = "kai_ibpr_v1_carto_url";
+const LS_CARTO_TOKEN = "kai_ibpr_v1_carto_token";
 
 type CartoTheme = "positron" | "darkmatter" | "voyager";
 
@@ -96,6 +105,12 @@ export default function MapView({ initialAssetId }: { initialAssetId?: string | 
   const tileLayerRef = useRef<L.TileLayer | null>(null);
   const jalurLayerRef = useRef<L.LayerGroup | null>(null);
   const markerLayerRef = useRef<L.LayerGroup | null>(null);
+  const cartoLayerGroupRef = useRef<L.LayerGroup | null>(null);
+
+  const [cartoModalOpen, setCartoModalOpen] = useState(false);
+  const [cartoBaseUrl, setCartoBaseUrl] = useState("");
+  const [cartoToken, setCartoToken] = useState("");
+  const [cartoLayers, setCartoLayers] = useState<CartoLayerData[]>([]);
 
   const [theme, setTheme] = useState<CartoTheme>("voyager");
   const [showJalur, setShowJalur] = useState(true);
@@ -129,11 +144,13 @@ export default function MapView({ initialAssetId }: { initialAssetId?: string | 
     }).addTo(map);
 
     const jalurGroup = L.layerGroup().addTo(map);
+    const cartoGroup = L.layerGroup().addTo(map);
     const markerGroup = L.layerGroup().addTo(map);
 
     mapRef.current = map;
     tileLayerRef.current = tile;
     jalurLayerRef.current = jalurGroup;
+    cartoLayerGroupRef.current = cartoGroup;
     markerLayerRef.current = markerGroup;
 
     return () => {
@@ -141,6 +158,106 @@ export default function MapView({ initialAssetId }: { initialAssetId?: string | 
       mapRef.current = null;
     };
   }, []);
+
+  const fetchCartoLayerData = useCallback(
+    async (
+      cfg: CartoLayerConfig,
+      urlOverride?: string,
+      tokenOverride?: string
+    ): Promise<{ ok: boolean; geojson?: GeoJSON.FeatureCollection; error?: string }> => {
+      try {
+        const res = await fetch("/api/carto", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            type: cfg.type,
+            source: cfg.source,
+            connection: cfg.connection,
+            apiBaseUrl: urlOverride ?? cartoBaseUrl,
+            accessToken: tokenOverride ?? cartoToken,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          return { ok: false, error: data.error || "Gagal memuat layer CARTO 3." };
+        }
+        return { ok: true, geojson: data.geojson };
+      } catch (err) {
+        return { ok: false, error: String(err) };
+      }
+    },
+    [cartoBaseUrl, cartoToken]
+  );
+
+  // Load saved CARTO 3 layer configs from localStorage
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const savedUrl = localStorage.getItem(LS_CARTO_URL) || "";
+    const savedToken = localStorage.getItem(LS_CARTO_TOKEN) || "";
+    setCartoBaseUrl(savedUrl);
+    setCartoToken(savedToken);
+    try {
+      const raw = localStorage.getItem(LS_CARTO_LAYERS);
+      if (!raw) return;
+      const configs: CartoLayerConfig[] = JSON.parse(raw);
+      if (!Array.isArray(configs) || configs.length === 0) return;
+      setCartoLayers(configs);
+      configs.forEach(async (cfg) => {
+        if (!cfg.visible) return;
+        const r = await fetchCartoLayerData(cfg, savedUrl, savedToken);
+        if (r.ok && r.geojson) {
+          setCartoLayers((prev) =>
+            prev.map((l) => (l.id === cfg.id ? { ...l, geojson: r.geojson } : l))
+          );
+        }
+      });
+    } catch {}
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const persistCartoConfigs = (list: CartoLayerData[]) => {
+    const configs: CartoLayerConfig[] = list.map(({ geojson: _g, ...rest }) => rest);
+    localStorage.setItem(LS_CARTO_LAYERS, JSON.stringify(configs));
+  };
+
+  // Render CARTO 3 GeoJSON layers
+  useEffect(() => {
+    const group = cartoLayerGroupRef.current;
+    if (!group) return;
+    group.clearLayers();
+
+    cartoLayers.forEach((layer) => {
+      if (!layer.visible || !layer.geojson) return;
+      const gj = L.geoJSON(layer.geojson, {
+        style: () => ({
+          color: layer.color,
+          weight: 2.5,
+          opacity: 0.9,
+          fillColor: layer.color,
+          fillOpacity: 0.25,
+        }),
+        pointToLayer: (_feature, latlng) =>
+          L.circleMarker(latlng, {
+            radius: 6,
+            fillColor: layer.color,
+            color: "#ffffff",
+            weight: 1.5,
+            fillOpacity: 0.9,
+          }),
+        onEachFeature: (feature, leafletLayer) => {
+          const props = feature.properties || {};
+          const entries = Object.entries(props).slice(0, 8);
+          const rows = entries
+            .map(([k, v]) => `<div><b>${k}:</b> ${String(v ?? "-")}</div>`)
+            .join("");
+          leafletLayer.bindPopup(
+            `<div style="padding:10px;font-size:11px"><div style="font-weight:700;margin-bottom:4px;color:${layer.color}">${layer.name} (CARTO 3)</div>${rows || "Tidak ada atribut"}</div>`
+          );
+        },
+      });
+      gj.addTo(group);
+    });
+  }, [cartoLayers]);
 
   // Switch CartoDB Basemap theme
   useEffect(() => {
@@ -413,41 +530,52 @@ export default function MapView({ initialAssetId }: { initialAssetId?: string | 
         </div>
       </div>
 
-      {/* Top Right CartoDB 3-Theme Switcher */}
-      <div className="absolute right-3 top-3 z-20 flex items-center gap-1 rounded-2xl border border-slate-200/90 bg-white/95 p-1.5 shadow-lg backdrop-blur">
+      {/* Top Right CartoDB 3-Theme Switcher & CARTO 3 Layers */}
+      <div className="absolute right-3 top-3 z-20 flex flex-wrap items-center gap-1.5">
         <button
-          onClick={() => setTheme("positron")}
-          className={`flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold transition ${
-            theme === "positron"
-              ? "bg-slate-900 text-white"
-              : "text-slate-600 hover:bg-slate-100"
-          }`}
+          onClick={() => setCartoModalOpen(true)}
+          className="flex items-center gap-1.5 rounded-2xl border border-violet-200 bg-white/95 px-3 py-2 text-xs font-bold text-violet-800 shadow-lg backdrop-blur hover:bg-violet-50"
+          title="Hubungkan Dataset & SQL Layer CARTO 3"
         >
-          <Sun className="h-3.5 w-3.5" />
-          Positron
+          <Database className="h-3.5 w-3.5 text-violet-600" />
+          CARTO 3 ({cartoLayers.filter((l) => l.visible).length})
         </button>
-        <button
-          onClick={() => setTheme("darkmatter")}
-          className={`flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold transition ${
-            theme === "darkmatter"
-              ? "bg-slate-900 text-white"
-              : "text-slate-600 hover:bg-slate-100"
-          }`}
-        >
-          <Moon className="h-3.5 w-3.5" />
-          Dark Matter
-        </button>
-        <button
-          onClick={() => setTheme("voyager")}
-          className={`flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold transition ${
-            theme === "voyager"
-              ? "bg-slate-900 text-white"
-              : "text-slate-600 hover:bg-slate-100"
-          }`}
-        >
-          <Compass className="h-3.5 w-3.5" />
-          Voyager
-        </button>
+
+        <div className="flex items-center gap-1 rounded-2xl border border-slate-200/90 bg-white/95 p-1.5 shadow-lg backdrop-blur">
+          <button
+            onClick={() => setTheme("positron")}
+            className={`flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold transition ${
+              theme === "positron"
+                ? "bg-slate-900 text-white"
+                : "text-slate-600 hover:bg-slate-100"
+            }`}
+          >
+            <Sun className="h-3.5 w-3.5" />
+            Positron
+          </button>
+          <button
+            onClick={() => setTheme("darkmatter")}
+            className={`flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold transition ${
+              theme === "darkmatter"
+                ? "bg-slate-900 text-white"
+                : "text-slate-600 hover:bg-slate-100"
+            }`}
+          >
+            <Moon className="h-3.5 w-3.5" />
+            Dark Matter
+          </button>
+          <button
+            onClick={() => setTheme("voyager")}
+            className={`flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold transition ${
+              theme === "voyager"
+                ? "bg-slate-900 text-white"
+                : "text-slate-600 hover:bg-slate-100"
+            }`}
+          >
+            <Compass className="h-3.5 w-3.5" />
+            Voyager
+          </button>
+        </div>
       </div>
 
       {/* Bottom Left Legend */}
@@ -553,6 +681,64 @@ export default function MapView({ initialAssetId }: { initialAssetId?: string | 
         activeTab={drawerTab}
         onTabChange={setDrawerTab}
         onClose={() => setSelectedAsset(null)}
+      />
+
+      {/* CARTO 3 Layer Manager Modal */}
+      <CartoLayerModal
+        open={cartoModalOpen}
+        layers={cartoLayers}
+        apiBaseUrl={cartoBaseUrl}
+        accessToken={cartoToken}
+        onSaveCredentials={(u, t) => {
+          const cu = u.trim();
+          const ct = t.trim();
+          setCartoBaseUrl(cu);
+          setCartoToken(ct);
+          localStorage.setItem(LS_CARTO_URL, cu);
+          localStorage.setItem(LS_CARTO_TOKEN, ct);
+        }}
+        onAddLayer={async (cfg) => {
+          const r = await fetchCartoLayerData(cfg);
+          if (!r.ok || !r.geojson) {
+            return { ok: false, error: r.error };
+          }
+          const next = [...cartoLayers, { ...cfg, geojson: r.geojson }];
+          setCartoLayers(next);
+          persistCartoConfigs(next);
+          return { ok: true };
+        }}
+        onToggleLayer={(id) => {
+          const next = cartoLayers.map((l) =>
+            l.id === id ? { ...l, visible: !l.visible } : l
+          );
+          setCartoLayers(next);
+          persistCartoConfigs(next);
+        }}
+        onReloadLayer={async (cfg) => {
+          const r = await fetchCartoLayerData(cfg);
+          if (!r.ok || !r.geojson) return { ok: false, error: r.error };
+          const next = cartoLayers.map((l) =>
+            l.id === cfg.id ? { ...l, geojson: r.geojson } : l
+          );
+          setCartoLayers(next);
+          persistCartoConfigs(next);
+          return { ok: true };
+        }}
+        onDeleteLayer={(id) => {
+          const next = cartoLayers.filter((l) => l.id !== id);
+          setCartoLayers(next);
+          persistCartoConfigs(next);
+        }}
+        onZoomToLayer={(id) => {
+          const found = cartoLayers.find((l) => l.id === id);
+          if (!found?.geojson || !mapRef.current) return;
+          const b = L.geoJSON(found.geojson).getBounds();
+          if (b.isValid()) {
+            mapRef.current.fitBounds(b, { padding: [30, 30] });
+            setCartoModalOpen(false);
+          }
+        }}
+        onClose={() => setCartoModalOpen(false)}
       />
     </div>
   );
