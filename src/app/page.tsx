@@ -7,6 +7,7 @@ import {
   ArrowRight,
   Award,
   Building2,
+  CalendarClock,
   Download,
   Edit3,
   FileSpreadsheet,
@@ -20,7 +21,11 @@ import {
 } from "lucide-react";
 import type { PersonnelRecord } from "@/types/ibpr";
 import { useAppData } from "@/context/AppDataContext";
-import { exportTemplateSdmWorkbook, getSoonestCertExpiry } from "@/lib/certification";
+import {
+  exportTemplateSdmWorkbook,
+  getRetirementStatus,
+  getSoonestCertExpiry,
+} from "@/lib/certification";
 import { PersonnelFormModal } from "@/components/PersonnelFormModal";
 import { GoogleSheetImportModal } from "@/components/GoogleSheetImportModal";
 
@@ -86,6 +91,7 @@ export default function DashboardPage() {
     return personnelRoster.map((p) => ({
       person: p,
       cert: getSoonestCertExpiry(p),
+      retire: getRetirementStatus(p),
     }));
   }, [personnelRoster]);
 
@@ -97,6 +103,32 @@ export default function DashboardPage() {
       })
       .sort((a, b) => (a.cert.daysLeft ?? 9999) - (b.cert.daysLeft ?? 9999));
   }, [rosterWithExpiry, selectedDaop]);
+
+  const retiringPersonnel = useMemo(() => {
+    return rosterWithExpiry
+      .filter(({ person, retire }) => {
+        if (selectedDaop !== "ALL" && person.wilayah !== selectedDaop) return false;
+        return (
+          retire.urgency === "retired" ||
+          retire.urgency === "critical" ||
+          retire.urgency === "warning"
+        );
+      })
+      .sort((a, b) => (a.retire.daysLeft ?? 9999) - (b.retire.daysLeft ?? 9999));
+  }, [rosterWithExpiry, selectedDaop]);
+
+  const rosterSummary = useMemo(() => {
+    const scoped =
+      selectedDaop === "ALL"
+        ? personnelRoster
+        : personnelRoster.filter((p) => p.wilayah === selectedDaop);
+    return {
+      total: scoped.length,
+      pjl: scoped.filter((p) => p.jabatan === "PJL").length,
+      ppka: scoped.filter((p) => p.jabatan === "PPKA").length,
+      langsir: scoped.filter((p) => p.jabatan === "Petugas Langsir").length,
+    };
+  }, [personnelRoster, selectedDaop]);
 
   const filteredRoster = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -284,48 +316,98 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {/* Peringatan Masa Sertifikasi Hampir Habis */}
-      <div className="rounded-2xl border border-amber-200 bg-white p-5 shadow-sm">
-        <div className="flex flex-col justify-between gap-3 border-b border-amber-100 pb-3 sm:flex-row sm:items-center">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-100 text-amber-700">
-              <Award className="h-5 w-5" />
-            </div>
-            <div>
-              <h2 className="text-base font-bold text-slate-900">
-                Peringatan Masa Sertifikasi Personel Hampir Habis (&le; 90 Hari &amp; Expired)
-              </h2>
-              <p className="text-xs text-slate-500">
-                Deteksi otomatis sertifikat DJKA / Pemeriksa / Perawat / ASP yang mendekati masa berakhir agar segera diajukan perpanjangan.
-              </p>
-            </div>
+      {/* Rangkuman Personel (Sertifikasi & Usia Pensiun) */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div className="flex flex-col justify-between gap-2 border-b border-slate-100 pb-3 sm:flex-row sm:items-center">
+          <div>
+            <h2 className="text-base font-bold text-slate-900">Rangkuman Personel &amp; Kesiapan SDM</h2>
+            <p className="text-xs text-slate-500">
+              Rekapitulasi jumlah pekerja berdasarkan jabatan, masa berlaku sertifikasi, dan batas usia pensiun.
+            </p>
           </div>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-900">
-            {expiringPersonnel.length} Personel Perlu Tindak Lanjut
-          </span>
+          <Link href="/personel" className="text-xs font-bold text-blue-600 hover:underline">
+            Buka Modul SDM Lengkap &rarr;
+          </Link>
         </div>
+        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+            <span className="text-[11px] font-semibold text-slate-500">Total Personel Terdata</span>
+            <p className="mt-1 text-2xl font-bold text-slate-900">{rosterSummary.total} org</p>
+            <p className="mt-0.5 text-[11px] text-slate-500">
+              PJL: <b>{rosterSummary.pjl}</b> &middot; PPKA: <b>{rosterSummary.ppka}</b> &middot; Langsir:{" "}
+              <b>{rosterSummary.langsir}</b>
+            </p>
+          </div>
+          <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5">
+            <span className="text-[11px] font-semibold text-amber-800">
+              Mendekati Sertifikasi Habis / Exp
+            </span>
+            <p className="mt-1 text-2xl font-bold text-amber-900">{expiringPersonnel.length} org</p>
+            <p className="mt-0.5 text-[11px] text-amber-700">
+              Batas pantau &le; 90 hari ke depan
+            </p>
+          </div>
+          <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-3.5">
+            <span className="text-[11px] font-semibold text-indigo-800">
+              Mendekati Usia Pensiun
+            </span>
+            <p className="mt-1 text-2xl font-bold text-indigo-900">{retiringPersonnel.length} org</p>
+            <p className="mt-0.5 text-[11px] text-indigo-700">
+              TMT Pensiun &le; 12 bulan ke depan
+            </p>
+          </div>
+          <div className="rounded-xl border border-red-200 bg-red-50/70 p-3.5">
+            <span className="text-[11px] font-semibold text-red-800">Total Kekurangan Formasi</span>
+            <p className="mt-1 text-2xl font-bold text-red-900">-{totalKekurangan} org</p>
+            <p className="mt-0.5 text-[11px] text-red-700">
+              Acuan Model Kebutuhan SDM
+            </p>
+          </div>
+        </div>
+      </div>
 
-        {expiringPersonnel.length === 0 ? (
-          <p className="mt-3 rounded-xl bg-emerald-50 p-3 text-xs font-medium text-emerald-800">
-            Seluruh personel pada filter wilayah ini memiliki sertifikasi aktif (&gt; 90 hari).
-          </p>
-        ) : (
-          <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-            {expiringPersonnel.map(({ person, cert }) => {
-              const isExpired = cert.urgency === "expired";
-              const isCritical = cert.urgency === "critical";
-              return (
-                <div
-                  key={person.id}
-                  className={`flex flex-col justify-between rounded-xl border p-3.5 text-xs ${
-                    isExpired
-                      ? "border-red-200 bg-red-50/70"
-                      : isCritical
-                      ? "border-orange-200 bg-orange-50/70"
-                      : "border-amber-200 bg-amber-50/50"
-                  }`}
-                >
-                  <div>
+      {/* Peringatan Masa Sertifikasi & Usia Pensiun */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <div className="rounded-2xl border border-amber-200 bg-white p-5 shadow-sm">
+          <div className="flex flex-col justify-between gap-3 border-b border-amber-100 pb-3 sm:flex-row sm:items-center">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-100 text-amber-700">
+                <Award className="h-5 w-5" />
+              </div>
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">
+                  Sertifikasi Hampir Habis (&le; 90 Hari &amp; Expired)
+                </h2>
+                <p className="text-[11px] text-slate-500">
+                  Deteksi otomatis sertifikat DJKA / Pemeriksa / Perawat / ASP.
+                </p>
+              </div>
+            </div>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-900">
+              {expiringPersonnel.length} Pekerja
+            </span>
+          </div>
+
+          {expiringPersonnel.length === 0 ? (
+            <p className="mt-3 rounded-xl bg-emerald-50 p-3 text-xs font-medium text-emerald-800">
+              Seluruh personel pada filter wilayah ini memiliki sertifikasi aktif (&gt; 90 hari).
+            </p>
+          ) : (
+            <div className="mt-3 max-h-[300px] space-y-2.5 overflow-auto">
+              {expiringPersonnel.map(({ person, cert }) => {
+                const isExpired = cert.urgency === "expired";
+                const isCritical = cert.urgency === "critical";
+                return (
+                  <div
+                    key={person.id}
+                    className={`flex flex-col justify-between rounded-xl border p-3 text-xs ${
+                      isExpired
+                        ? "border-red-200 bg-red-50/70"
+                        : isCritical
+                        ? "border-orange-200 bg-orange-50/70"
+                        : "border-amber-200 bg-amber-50/50"
+                    }`}
+                  >
                     <div className="flex items-start justify-between gap-2">
                       <div>
                         <span className="font-bold text-slate-900">{person.nama}</span>
@@ -350,28 +432,112 @@ export default function DashboardPage() {
                           : `${cert.daysLeft} hari lagi`}
                       </span>
                     </div>
-                    <div className="mt-2 rounded-lg bg-white/80 px-2.5 py-1.5 text-[11px] text-slate-700">
-                      <b>{cert.label}:</b> {cert.noSertifikat} &middot; Berlaku s/d{" "}
-                      <b>{cert.expiryDate}</b>
+                    <div className="mt-2 flex items-center justify-between gap-2 rounded-lg bg-white/80 px-2.5 py-1.5 text-[11px] text-slate-700">
+                      <span>
+                        <b>{cert.label}:</b> {cert.noSertifikat} &middot; s/d <b>{cert.expiryDate}</b>
+                      </span>
+                      <button
+                        onClick={() => {
+                          setEditingPerson(person);
+                          setPersonModalOpen(true);
+                        }}
+                        className="shrink-0 font-bold text-blue-700 hover:underline"
+                      >
+                        Perbarui &rarr;
+                      </button>
                     </div>
                   </div>
-                  <div className="mt-2.5 flex items-center justify-between">
-                    <span className="text-[10px] text-slate-500">{person.wilayah}</span>
-                    <button
-                      onClick={() => {
-                        setEditingPerson(person);
-                        setPersonModalOpen(true);
-                      }}
-                      className="font-bold text-blue-700 hover:underline"
-                    >
-                      Perbarui Sertifikat &rarr;
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Peringatan Mendekati Usia Pensiun */}
+        <div className="rounded-2xl border border-indigo-200 bg-white p-5 shadow-sm">
+          <div className="flex flex-col justify-between gap-3 border-b border-indigo-100 pb-3 sm:flex-row sm:items-center">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-100 text-indigo-700">
+                <CalendarClock className="h-5 w-5" />
+              </div>
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">
+                  Personel Mendekati Usia Pensiun (&le; 12 Bulan)
+                </h2>
+                <p className="text-[11px] text-slate-500">
+                  Persiapan kaderisasi &amp; rekrutmen pengganti sebelum TMT Pensiun tiba.
+                </p>
+              </div>
+            </div>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-100 px-3 py-1 text-xs font-bold text-indigo-900">
+              {retiringPersonnel.length} Pekerja
+            </span>
           </div>
-        )}
+
+          {retiringPersonnel.length === 0 ? (
+            <p className="mt-3 rounded-xl bg-emerald-50 p-3 text-xs font-medium text-emerald-800">
+              Belum ada personel yang memasuki usia pensiun dalam 12 bulan ke depan.
+            </p>
+          ) : (
+            <div className="mt-3 max-h-[300px] space-y-2.5 overflow-auto">
+              {retiringPersonnel.map(({ person, retire }) => {
+                const isRetired = retire.urgency === "retired";
+                const isCritical = retire.urgency === "critical";
+                return (
+                  <div
+                    key={person.id}
+                    className={`flex flex-col justify-between rounded-xl border p-3 text-xs ${
+                      isRetired
+                        ? "border-red-200 bg-red-50/70"
+                        : isCritical
+                        ? "border-orange-200 bg-orange-50/70"
+                        : "border-indigo-200 bg-indigo-50/50"
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <span className="font-bold text-slate-900">{person.nama}</span>
+                        <span className="ml-1.5 font-mono text-[11px] text-slate-500">
+                          ({person.nipp})
+                        </span>
+                        <p className="mt-0.5 text-[11px] font-medium text-slate-700">
+                          {person.jabatan} &middot; {person.lokasi}
+                        </p>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-bold text-white ${
+                          isRetired
+                            ? "bg-red-600"
+                            : isCritical
+                            ? "bg-orange-600"
+                            : "bg-indigo-600"
+                        }`}
+                      >
+                        {isRetired
+                          ? "Memasuki Pensiun"
+                          : `${retire.monthsLeft} bln (${retire.daysLeft} hr)`}
+                      </span>
+                    </div>
+                    <div className="mt-2 flex items-center justify-between gap-2 rounded-lg bg-white/80 px-2.5 py-1.5 text-[11px] text-slate-700">
+                      <span>
+                        <b>TMT Pensiun:</b> {retire.retirementDate} &middot; {person.wilayah}
+                      </span>
+                      <button
+                        onClick={() => {
+                          setEditingPerson(person);
+                          setPersonModalOpen(true);
+                        }}
+                        className="shrink-0 font-bold text-blue-700 hover:underline"
+                      >
+                        Detail SDM &rarr;
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Main Content Grid: Kelola Manajemen Personel + Prioritas & Rekap */}

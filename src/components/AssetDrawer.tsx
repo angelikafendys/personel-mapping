@@ -3,15 +3,28 @@
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import {
+  AlertTriangle,
   Building2,
+  CheckCircle2,
+  Download,
+  FileText,
+  FileUp,
   Plus,
   ShieldAlert,
+  UserPlus,
   Users,
   X,
 } from "lucide-react";
-import type { AnyAsset, IbprItem, PersonnelJabatan, PersonnelNeed } from "@/types/ibpr";
+import type { AnyAsset, IbprItem } from "@/types/ibpr";
 import { useAppData } from "@/context/AppDataContext";
-import { calcPersonnelNeed, classifyIbprScore, DEFAULT_SDM_PARAMS } from "@/lib/risk";
+import { classifyIbprScore } from "@/lib/risk";
+import {
+  downloadIbprTemplateExcel,
+  openIbprPdfPreview,
+  parseIbprExcelFile,
+} from "@/lib/ibprUtils";
+import { getRetirementStatus, getSoonestCertExpiry } from "@/lib/certification";
+import { PersonnelFormModal } from "@/components/PersonnelFormModal";
 
 export type DrawerTab = "ibpr" | "personel" | "fasilitas";
 
@@ -40,13 +53,14 @@ export function AssetDrawer({
 }) {
   const {
     user,
+    allAssets,
     ibprItems,
     personnelNeeds,
     personnelRoster,
     rumahList,
     getAssetRisk,
     addOrUpdateIbpr,
-    upsertPersonnelNeed,
+    bulkImportIbpr,
     canEditContext,
   } = useAppData();
 
@@ -60,15 +74,11 @@ export function AssetDrawer({
   const [rencanaMitigasi, setRencanaMitigasi] = useState("");
   const [pic, setPic] = useState("");
   const [deadline, setDeadline] = useState("2026-12-31");
+  const [ibprImportNotice, setIbprImportNotice] = useState("");
 
-  // Quick SDM form
-  const [showSdmForm, setShowSdmForm] = useState(false);
-  const [sdmJabatan, setSdmJabatan] = useState<PersonnelJabatan>("PJL");
-  const [sdmTempat, setSdmTempat] = useState(1);
-  const [sdmShift, setSdmShift] = useState(3);
-  const [sdmOrang, setSdmOrang] = useState(1);
-  const [sdmOrganik, setSdmOrganik] = useState(2);
-  const [sdmNonOrganik, setSdmNonOrganik] = useState(1);
+  const [addSdmOpen, setAddSdmOpen] = useState(false);
+
+  const assetById = useMemo(() => new Map(allAssets.map((a) => [a.id, a])), [allAssets]);
 
   const assetIbpr = useMemo(
     () => (asset ? ibprItems.filter((i) => i.assetId === asset.id) : []),
@@ -78,6 +88,11 @@ export function AssetDrawer({
   const assetNeeds = useMemo(
     () => (asset ? personnelNeeds.filter((n) => n.assetId === asset.id) : []),
     [asset, personnelNeeds]
+  );
+
+  const shortageNeeds = useMemo(
+    () => assetNeeds.filter((n) => n.selisih < 0),
+    [assetNeeds]
   );
 
   const assetRoster = useMemo(
@@ -135,35 +150,34 @@ export function AssetDrawer({
     setShowAddIbpr(false);
   };
 
-  const handleSaveSdm = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const params = DEFAULT_SDM_PARAMS[sdmJabatan];
-    const calc = calcPersonnelNeed({
-      tempatDilayani: sdmTempat,
-      shiftPerHari: sdmShift,
-      orangPerShift: sdmOrang,
-      koefisien: params.koefisien,
-      indeks: params.indeks,
-      organik: sdmOrganik,
-      nonOrganik: sdmNonOrganik,
-    });
-    const need: PersonnelNeed = {
-      id: `SDM-${asset.id}-${sdmJabatan.replace(/\s+/g, "").toUpperCase()}`,
-      assetId: asset.id,
-      assetName: asset.name,
-      assetType: asset.type,
-      daop: asset.daop,
-      jabatan: sdmJabatan,
-      tempatDilayani: sdmTempat,
-      shiftPerHari: sdmShift,
-      orangPerShift: sdmOrang,
-      koefisien: params.koefisien,
-      indeks: params.indeks,
-      ...calc,
-      updatedAt: new Date().toISOString().slice(0, 10),
-    };
-    await upsertPersonnelNeed(need);
-    setShowSdmForm(false);
+  const handleImportIbprFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setIbprImportNotice("");
+    try {
+      const parsed = await parseIbprExcelFile(file, asset, assetById, user?.username);
+      if (parsed.length === 0) {
+        setIbprImportNotice(
+          "Tidak ditemukan baris IBPR yang sesuai template pada file tersebut."
+        );
+      } else {
+        // Ensure imported points attach to this clicked asset if they came from generic template
+        const normalized = parsed.map((it) => ({
+          ...it,
+          assetId: asset.id,
+          assetName: asset.name,
+          assetType: asset.type,
+          daop: asset.daop,
+        }));
+        await bulkImportIbpr(normalized);
+        setIbprImportNotice(
+          `Berhasil mengimpor ${normalized.length} poin IBPR dari ${file.name} ke ${asset.name}.`
+        );
+      }
+    } catch (err) {
+      setIbprImportNotice(`Gagal membaca file: ${String(err)}`);
+    }
+    e.target.value = "";
   };
 
   return (
@@ -214,7 +228,7 @@ export function AssetDrawer({
         </div>
 
         <div className={`mt-3 rounded-xl border px-3 py-2 text-xs ${risk.bgClass} ${risk.borderClass} ${risk.textClass}`}>
-          <b>Analisis Gabungan:</b> {risk.reason}
+          <b>Status Monitoring:</b> {risk.reason}
         </div>
 
         {/* 3 Action Tabs */}
@@ -239,7 +253,7 @@ export function AssetDrawer({
             }`}
           >
             <Users className="h-4 w-4" />
-            Personel ({assetNeeds.length})
+            Personel ({assetRoster.length})
           </button>
           <button
             onClick={() => onTabChange("fasilitas")}
@@ -259,26 +273,62 @@ export function AssetDrawer({
       <div className="flex-1 overflow-y-auto p-5">
         {activeTab === "ibpr" && (
           <div className="space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-bold text-slate-900">Daftar Poin IBPR Lokasi Ini</h3>
-              <div className="flex items-center gap-2">
-                <Link
-                  href={`/ibpr?asset=${encodeURIComponent(asset.id)}`}
-                  className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => downloadIbprTemplateExcel(asset.id, asset.name)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  title="Download Template Excel IBPR"
                 >
-                  Upload Excel IBPR
-                </Link>
+                  <Download className="h-3.5 w-3.5" />
+                  Template
+                </button>
+                {editable && (
+                  <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-bold text-indigo-800 hover:bg-indigo-100">
+                    <FileUp className="h-3.5 w-3.5" />
+                    Import Excel
+                    <input
+                      type="file"
+                      accept=".xlsx,.xls"
+                      onChange={handleImportIbprFile}
+                      className="hidden"
+                    />
+                  </label>
+                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    openIbprPdfPreview(
+                      assetIbpr,
+                      `Laporan IBPR - ${asset.name} (${asset.id})`,
+                      `${asset.daop} · Kepemilikan: ${asset.ownership}`
+                    )
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-xs font-bold text-red-700 hover:bg-red-100"
+                >
+                  <FileText className="h-3.5 w-3.5" />
+                  Tampilkan PDF
+                </button>
                 {editable && (
                   <button
                     onClick={() => setShowAddIbpr(!showAddIbpr)}
                     className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-xs font-bold text-white hover:bg-blue-700"
                   >
                     <Plus className="h-3.5 w-3.5" />
-                    Tambah IBPR
+                    Tambah
                   </button>
                 )}
               </div>
             </div>
+
+            {ibprImportNotice && (
+              <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                <span>{ibprImportNotice}</span>
+              </div>
+            )}
 
             {!editable && (
               <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
@@ -391,8 +441,8 @@ export function AssetDrawer({
 
             {assetIbpr.length === 0 ? (
               <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-xs text-slate-500">
-                Belum ada data IBPR untuk titik aset ini. Klik <b>Tambah IBPR</b> atau{" "}
-                <b>Upload Excel IBPR</b>.
+                Belum ada data IBPR untuk titik aset ini. Klik <b>Tambah</b> atau{" "}
+                <b>Import Excel</b> sesuai template.
               </div>
             ) : (
               <div className="space-y-3">
@@ -448,196 +498,106 @@ export function AssetDrawer({
 
         {activeTab === "personel" && (
           <div className="space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-bold text-slate-900">
-                Kebutuhan &amp; Formasi Personel (Model SDM)
+                Personel Bertugas &amp; Status Kecukupan
               </h3>
               {editable && (
                 <button
-                  onClick={() => {
-                    setSdmJabatan(asset.type === "jpl" ? "PJL" : "PPKA");
-                    setShowSdmForm(!showSdmForm);
-                  }}
-                  className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-xs font-bold text-white hover:bg-blue-700"
+                  onClick={() => setAddSdmOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-blue-700"
                 >
-                  <Plus className="h-3.5 w-3.5" />
-                  Atur Kebutuhan SDM
+                  <UserPlus className="h-3.5 w-3.5" />
+                  Tambah SDM
                 </button>
               )}
             </div>
 
-            {showSdmForm && editable && (
-              <form
-                onSubmit={handleSaveSdm}
-                className="space-y-2.5 rounded-xl border border-blue-200 bg-blue-50/50 p-3.5 text-xs"
-              >
-                <p className="font-bold text-blue-900">Hitung Formasi SDM ({asset.name})</p>
-                <div className="grid grid-cols-2 gap-2">
-                  <label>
-                    <span className="text-[11px] font-semibold">Jabatan</span>
-                    <select
-                      value={sdmJabatan}
-                      onChange={(e) => {
-                        const j = e.target.value as PersonnelJabatan;
-                        setSdmJabatan(j);
-                        setSdmShift(DEFAULT_SDM_PARAMS[j].shiftPerHari);
-                      }}
-                      className="mt-0.5 w-full rounded-lg border border-slate-300 bg-white p-1.5"
-                    >
-                      <option value="PJL">PJL</option>
-                      <option value="PPKA">PPKA</option>
-                      <option value="Petugas Langsir">Petugas Langsir</option>
-                    </select>
-                  </label>
-                  <label>
-                    <span className="text-[11px] font-semibold">Tempat Dilayani</span>
-                    <input
-                      type="number"
-                      min={1}
-                      value={sdmTempat}
-                      onChange={(e) => setSdmTempat(Number(e.target.value))}
-                      className="mt-0.5 w-full rounded-lg border border-slate-300 bg-white p-1.5"
-                    />
-                  </label>
-                  <label>
-                    <span className="text-[11px] font-semibold">Shift / Hari</span>
-                    <input
-                      type="number"
-                      min={1}
-                      value={sdmShift}
-                      onChange={(e) => setSdmShift(Number(e.target.value))}
-                      className="mt-0.5 w-full rounded-lg border border-slate-300 bg-white p-1.5"
-                    />
-                  </label>
-                  <label>
-                    <span className="text-[11px] font-semibold">Orang / Shift</span>
-                    <input
-                      type="number"
-                      min={1}
-                      value={sdmOrang}
-                      onChange={(e) => setSdmOrang(Number(e.target.value))}
-                      className="mt-0.5 w-full rounded-lg border border-slate-300 bg-white p-1.5"
-                    />
-                  </label>
-                  <label>
-                    <span className="text-[11px] font-semibold">Eksisting Organik</span>
-                    <input
-                      type="number"
-                      min={0}
-                      value={sdmOrganik}
-                      onChange={(e) => setSdmOrganik(Number(e.target.value))}
-                      className="mt-0.5 w-full rounded-lg border border-slate-300 bg-white p-1.5"
-                    />
-                  </label>
-                  <label>
-                    <span className="text-[11px] font-semibold">Eksisting Non-Organik</span>
-                    <input
-                      type="number"
-                      min={0}
-                      value={sdmNonOrganik}
-                      onChange={(e) => setSdmNonOrganik(Number(e.target.value))}
-                      className="mt-0.5 w-full rounded-lg border border-slate-300 bg-white p-1.5"
-                    />
-                  </label>
+            {/* Notifikasi Kekurangan Personel Saja (Model SDM tetap di backoffice) */}
+            {shortageNeeds.length > 0 ? (
+              <div className="rounded-xl border border-red-200 bg-red-50 p-3.5 text-xs text-red-900">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+                  <div>
+                    <p className="font-bold">Notifikasi Kekurangan Personel!</p>
+                    <ul className="mt-1 list-inside list-disc space-y-0.5 text-[11px]">
+                      {shortageNeeds.map((n) => (
+                        <li key={n.id}>
+                          <b>{n.jabatan}:</b> Kekurangan <b>{Math.abs(n.selisih)}</b> personel
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="mt-1.5 text-[10px] text-red-700">
+                      Tambahkan personel melalui tombol <b>Tambah SDM</b> di atas atau kelola acuan model di menu Personel &amp; SDM.
+                    </p>
+                  </div>
                 </div>
-                <div className="flex justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowSdmForm(false)}
-                    className="rounded-lg px-3 py-1.5 font-semibold text-slate-600"
-                  >
-                    Batal
-                  </button>
-                  <button
-                    type="submit"
-                    className="rounded-lg bg-blue-600 px-3 py-1.5 font-bold text-white"
-                  >
-                    Simpan Formasi
-                  </button>
-                </div>
-              </form>
-            )}
-
-            {assetNeeds.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-slate-300 p-5 text-center text-xs text-slate-500">
-                Belum ada formasi SDM tercatat untuk aset ini.
               </div>
             ) : (
-              <div className="space-y-2.5">
-                {assetNeeds.map((n) => (
-                  <div key={n.id} className="rounded-xl border border-slate-200 p-3.5 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-slate-900">{n.jabatan}</span>
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 font-bold ${
-                          n.selisih < 0
-                            ? "bg-red-100 text-red-700"
-                            : "bg-emerald-100 text-emerald-700"
-                        }`}
-                      >
-                        Selisih: {n.selisih > 0 ? `+${n.selisih}` : n.selisih}
-                      </span>
-                    </div>
-                    <div className="mt-2 grid grid-cols-3 gap-2 rounded-lg bg-slate-50 p-2 text-center">
-                      <div>
-                        <span className="block text-[10px] text-slate-500">Kebutuhan</span>
-                        <b className="text-sm text-slate-900">{n.kebutuhanDitetapkan}</b>
-                        <span className="block text-[10px] text-slate-400">
-                          (hitung {n.kebutuhanHitungan})
-                        </span>
-                      </div>
-                      <div>
-                        <span className="block text-[10px] text-slate-500">Organik / Non</span>
-                        <b className="text-sm text-slate-900">
-                          {n.organik} / {n.nonOrganik}
-                        </b>
-                      </div>
-                      <div>
-                        <span className="block text-[10px] text-slate-500">Total Eksisting</span>
-                        <b className="text-sm text-slate-900">{n.jumlahEksisting}</b>
-                      </div>
-                    </div>
-                  </div>
-                ))}
+              <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-800">
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                <span>Tidak ada notifikasi kekurangan personel pada lokasi aset ini.</span>
               </div>
             )}
 
             <div className="border-t border-slate-100 pt-3">
               <div className="flex items-center justify-between">
                 <h4 className="text-xs font-bold uppercase tracking-wide text-slate-600">
-                  Personel Bertugas di Lokasi ({assetRoster.length})
+                  Daftar Personel di Lokasi ({assetRoster.length})
                 </h4>
                 <Link
                   href="/personel"
                   className="text-xs font-semibold text-blue-600 hover:underline"
                 >
-                  Kelola Roster &rarr;
+                  Kelola Roster Lengkap &rarr;
                 </Link>
               </div>
               {assetRoster.length === 0 ? (
-                <p className="mt-2 text-xs text-slate-500">
-                  Belum ada data nama personel terdaftar pada aset ini.
+                <p className="mt-2 rounded-xl border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">
+                  Belum ada data personel terdaftar pada aset ini. Klik <b>Tambah SDM</b> untuk menambahkan.
                 </p>
               ) : (
-                <div className="mt-2 space-y-2">
-                  {assetRoster.map((p) => (
-                    <div
-                      key={p.id}
-                      className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2 text-xs"
-                    >
-                      <div>
-                        <p className="font-bold text-slate-900">
-                          {p.nama} <span className="font-mono text-slate-400">({p.nipp})</span>
-                        </p>
-                        <p className="text-[11px] text-slate-500">
-                          {p.jabatan} &middot; {p.statusKepegawaian} &middot; Sertifikat: {p.noSertifikat || "-"}
-                        </p>
+                <div className="mt-2.5 space-y-2">
+                  {assetRoster.map((p) => {
+                    const cert = getSoonestCertExpiry(p);
+                    const ret = getRetirementStatus(p);
+                    return (
+                      <div
+                        key={p.id}
+                        className="rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <p className="font-bold text-slate-900">
+                              {p.nama} <span className="font-mono text-slate-400">({p.nipp})</span>
+                            </p>
+                            <p className="text-[11px] text-slate-500">
+                              {p.jabatan} &middot; {p.statusKepegawaian} &middot; Sertifikat: {p.noSertifikat || "-"}
+                            </p>
+                          </div>
+                          <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                            {p.statusAktif}
+                          </span>
+                        </div>
+                        <div className="mt-1.5 flex flex-wrap gap-1.5 text-[10px]">
+                          {(cert.urgency === "expired" ||
+                            cert.urgency === "critical" ||
+                            cert.urgency === "warning") && (
+                            <span className="rounded-full bg-amber-100 px-2 py-0.5 font-bold text-amber-800">
+                              Sertifikat: {cert.urgency === "expired" ? "Expired" : `${cert.daysLeft} hr lagi`}
+                            </span>
+                          )}
+                          {(ret.urgency === "retired" ||
+                            ret.urgency === "critical" ||
+                            ret.urgency === "warning") && (
+                            <span className="rounded-full bg-indigo-100 px-2 py-0.5 font-bold text-indigo-800">
+                              Pensiun: {ret.monthsLeft} bln lagi ({ret.retirementDate})
+                            </span>
+                          )}
+                        </div>
                       </div>
-                      <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
-                        {p.statusAktif}
-                      </span>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -700,6 +660,13 @@ export function AssetDrawer({
           </div>
         )}
       </div>
+
+      {/* Modal Tambah SDM langsung dari Peta */}
+      <PersonnelFormModal
+        open={addSdmOpen}
+        defaultAssetId={asset.id}
+        onClose={() => setAddSdmOpen(false)}
+      />
     </div>
   );
 }

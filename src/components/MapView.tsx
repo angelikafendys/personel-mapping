@@ -9,6 +9,53 @@ import { AssetDrawer, type DrawerTab } from "@/components/AssetDrawer";
 
 type CartoTheme = "positron" | "darkmatter" | "voyager";
 
+function createAssetDivIcon(asset: AnyAsset, bgColor: string, isShortage: boolean) {
+  const size = asset.type === "stasiun" ? 24 : 22;
+  const ring = isShortage ? "box-shadow:0 0 0 3px rgba(220,38,38,0.28),0 2px 6px rgba(15,23,42,0.35);" : "box-shadow:0 2px 6px rgba(15,23,42,0.35);";
+
+  if (asset.type === "stasiun") {
+    // Rounded Square + Train icon
+    return L.divIcon({
+      className: "custom-div-icon",
+      iconSize: [size, size],
+      iconAnchor: [size / 2, size / 2],
+      html: `<div style="width:${size}px;height:${size}px;border-radius:6px;background:${bgColor};border:2px solid #ffffff;display:flex;align-items:center;justify-content:center;${ring}">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="4" y="3" width="16" height="16" rx="2"/><path d="M4 11h16"/><path d="M12 3v8"/><path d="m8 19-2 3"/><path d="m18 22-2-3"/><path d="M8 15h.01"/><path d="M16 15h.01"/>
+        </svg>
+      </div>`,
+    });
+  }
+
+  if (asset.type === "jpl") {
+    // Diamond + Crossing Gate X icon
+    return L.divIcon({
+      className: "custom-div-icon",
+      iconSize: [size, size],
+      iconAnchor: [size / 2, size / 2],
+      html: `<div style="width:${size}px;height:${size}px;display:flex;align-items:center;justify-content:center;">
+        <div style="width:18px;height:18px;transform:rotate(45deg);border-radius:4px;background:${bgColor};border:2px solid #ffffff;display:flex;align-items:center;justify-content:center;${ring}">
+          <svg style="transform:rotate(-45deg)" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round">
+            <path d="M6 6l12 12"/><path d="M18 6L6 18"/>
+          </svg>
+        </div>
+      </div>`,
+    });
+  }
+
+  // Rumah Singgah / Griya Karya: Circle + Home icon
+  return L.divIcon({
+    className: "custom-div-icon",
+    iconSize: [size, size],
+    iconAnchor: [size / 2, size / 2],
+    html: `<div style="width:${size}px;height:${size}px;border-radius:999px;background:${bgColor};border:2px solid #ffffff;display:flex;align-items:center;justify-content:center;${ring}">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/><path d="M9 20v-6h6v6"/>
+      </svg>
+    </div>`,
+  });
+}
+
 const CARTO_TILES: Record<
   CartoTheme,
   { label: string; url: string; attr: string; bg: string }
@@ -171,7 +218,7 @@ export default function MapView({ initialAssetId }: { initialAssetId?: string | 
     getAssetRisk,
   ]);
 
-  // Render Asset Markers
+  // Render Asset Markers with distinct icons (Stasiun, JPL, Rumah Singgah) & shortage-based colors
   useEffect(() => {
     const group = markerLayerRef.current;
     if (!group) return;
@@ -179,32 +226,31 @@ export default function MapView({ initialAssetId }: { initialAssetId?: string | 
 
     filteredAssets.forEach((asset) => {
       const risk = getAssetRisk(asset);
-      const radius =
-        asset.type === "stasiun" ? 6.5 : asset.type === "rumah_istirahat" ? 6 : 5;
-      const strokeColor =
-        asset.type === "stasiun"
-          ? "#0f172a"
-          : asset.type === "rumah_istirahat"
-          ? "#0f766e"
-          : "#ffffff";
+      const isShortage = risk.shortageTotal > 0;
+      const isUnattendedJpl =
+        asset.type === "jpl" && asset.guardStatus.toLowerCase().includes("tidak dijaga");
 
-      const marker = L.circleMarker([asset.lat, asset.lon], {
-        radius: risk.level === "KRITIS" ? radius + 2.5 : radius,
-        fillColor:
-          risk.level === "AMAN" && asset.type === "rumah_istirahat"
-            ? "#0d9488"
-            : risk.level === "AMAN" && asset.type === "stasiun"
-            ? "#2563eb"
-            : risk.color,
-        color: strokeColor,
-        weight: asset.type === "stasiun" ? 2 : 1.5,
-        opacity: 1,
-        fillOpacity: 0.92,
+      // Color priority based on personnel shortage
+      let markerColor = "#16a34a"; // Green: personel cukup
+      if (isShortage) {
+        markerColor = "#dc2626"; // Red: kekurangan personel
+      } else if (isUnattendedJpl) {
+        markerColor = "#d97706"; // Amber: JPL tidak dijaga
+      } else if (asset.type === "rumah_istirahat") {
+        markerColor = "#0d9488"; // Teal: Rumah Singgah / Griya Karya
+      }
+
+      const marker = L.marker([asset.lat, asset.lon], {
+        icon: createAssetDivIcon(asset, markerColor, isShortage),
       });
 
+      const shortageLine = isShortage
+        ? `<br/><span style="color:#dc2626;font-weight:700">⚠ Kekurangan ${risk.shortageTotal} personel</span>`
+        : `<br/><span style="color:#15803d">Personel tercukupi</span>`;
+
       marker.bindTooltip(
-        `<div style="font-size:11px"><b>${asset.name}</b><br/>${asset.daop} &middot; Milik: ${asset.ownership}<br/>Risiko Gabungan: <b>${risk.level}</b></div>`,
-        { direction: "top" }
+        `<div style="font-size:11px"><b>${asset.name}</b><br/>${asset.daop} &middot; Milik: ${asset.ownership}${shortageLine}</div>`,
+        { direction: "top", offset: [0, -8] }
       );
 
       marker.on("click", () => {
@@ -406,22 +452,27 @@ export default function MapView({ initialAssetId }: { initialAssetId?: string | 
 
       {/* Bottom Left Legend */}
       <div className="absolute bottom-4 left-3 z-20 hidden rounded-2xl border border-slate-200/90 bg-white/95 px-3.5 py-2.5 text-[11px] shadow-lg backdrop-blur sm:block">
-        <p className="font-bold text-slate-800">Legenda Indeks Risiko Gabungan</p>
-        <div className="mt-1.5 flex items-center gap-3">
+        <p className="font-bold text-slate-800">Legenda Ikon Aset &amp; Status Personel</p>
+        <div className="mt-1.5 flex flex-wrap items-center gap-3">
           <span className="flex items-center gap-1">
-            <span className="h-2.5 w-2.5 rounded-full bg-red-600" /> Kritis
+            <span className="inline-block h-3 w-3 rounded bg-slate-700" /> Stasiun (Kotak)
           </span>
           <span className="flex items-center gap-1">
-            <span className="h-2.5 w-2.5 rounded-full bg-orange-600" /> Tinggi
+            <span className="inline-block h-2.5 w-2.5 rotate-45 rounded-sm bg-slate-700" /> JPL (Belah Ketupat)
           </span>
           <span className="flex items-center gap-1">
-            <span className="h-2.5 w-2.5 rounded-full bg-amber-400" /> Waspada
+            <span className="inline-block h-3 w-3 rounded-full bg-teal-600" /> Rumah Singgah (Bulat)
           </span>
-          <span className="flex items-center gap-1">
-            <span className="h-2.5 w-2.5 rounded-full bg-blue-600" /> Stasiun Aman
+        </div>
+        <div className="mt-1.5 flex flex-wrap items-center gap-3 border-t border-slate-100 pt-1.5">
+          <span className="flex items-center gap-1 font-semibold text-red-700">
+            <span className="h-2.5 w-2.5 rounded-full bg-red-600" /> Kekurangan Personel
           </span>
-          <span className="flex items-center gap-1">
-            <span className="h-2.5 w-2.5 rounded-full bg-teal-600" /> Rumah Istirahat
+          <span className="flex items-center gap-1 font-semibold text-amber-700">
+            <span className="h-2.5 w-2.5 rounded-full bg-amber-600" /> JPL Tidak Dijaga
+          </span>
+          <span className="flex items-center gap-1 font-semibold text-emerald-700">
+            <span className="h-2.5 w-2.5 rounded-full bg-emerald-600" /> Personel Cukup
           </span>
         </div>
       </div>

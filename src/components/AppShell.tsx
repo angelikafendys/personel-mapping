@@ -18,6 +18,7 @@ import {
 import { useAppData } from "@/context/AppDataContext";
 import { ROLE_PERMISSIONS } from "@/lib/auth";
 import { SheetsSyncModal } from "@/components/SheetsSyncModal";
+import { NotificationCenter } from "@/components/NotificationCenter";
 
 const NAV_ITEMS = [
   { href: "/", label: "Dashboard", icon: LayoutDashboard },
@@ -98,6 +99,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
           {/* Right Actions */}
           <div className="flex items-center gap-2">
+            <NotificationCenter />
             <button
               onClick={() => setSheetsModalOpen(true)}
               className="flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"

@@ -132,6 +132,49 @@ export function deriveCertStatus(person: PersonnelRecord): PersonnelRecord["stat
   return "Belum Ada";
 }
 
+export type RetirementUrgency = "retired" | "critical" | "warning" | "normal" | "none";
+
+export interface RetirementInfo {
+  retirementDate: string;
+  daysLeft: number | null;
+  monthsLeft: number | null;
+  urgency: RetirementUrgency;
+}
+
+export function getRetirementStatus(
+  person: PersonnelRecord,
+  refDate: Date = new Date()
+): RetirementInfo {
+  const today = new Date(refDate.getFullYear(), refDate.getMonth(), refDate.getDate());
+  let raw = person.tmtPensiun;
+  if (!raw && person.tahunPensiun && /^\d{4}$/.test(person.tahunPensiun.trim())) {
+    raw = `${person.tahunPensiun.trim()}-12-31`;
+  }
+  const d = parseDateFlexible(raw);
+  if (!d) {
+    return {
+      retirementDate: person.tmtPensiun || person.tahunPensiun || "-",
+      daysLeft: null,
+      monthsLeft: null,
+      urgency: "none",
+    };
+  }
+  const target = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const daysLeft = Math.round((target.getTime() - today.getTime()) / 86400000);
+  const monthsLeft = Math.max(0, Math.round(daysLeft / 30.44));
+  let urgency: RetirementUrgency = "normal";
+  if (daysLeft < 0) urgency = "retired";
+  else if (daysLeft <= 180) urgency = "critical"; // <= 6 bulan
+  else if (daysLeft <= 365) urgency = "warning"; // <= 12 bulan
+
+  return {
+    retirementDate: formatIsoDate(raw),
+    daysLeft,
+    monthsLeft,
+    urgency,
+  };
+}
+
 function pickField(row: Record<string, unknown>, keys: string[]): string {
   for (const k of keys) {
     if (row[k] !== undefined && row[k] !== null && String(row[k]).trim() !== "") {

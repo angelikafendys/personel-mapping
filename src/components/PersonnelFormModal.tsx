@@ -9,10 +9,12 @@ import { deriveCertStatus, getSoonestCertExpiry } from "@/lib/certification";
 export function PersonnelFormModal({
   open,
   initialPerson,
+  defaultAssetId,
   onClose,
 }: {
   open: boolean;
   initialPerson?: PersonnelRecord | null;
+  defaultAssetId?: string;
   onClose: () => void;
 }) {
   const { allAssets, addOrUpdatePersonnel } = useAppData();
@@ -78,10 +80,10 @@ export function PersonnelFormModal({
       setMasaBerlakuAsp(initialPerson.masaBerlakuAsp || "");
       setStatusAktif(initialPerson.statusAktif || "Aktif");
     } else {
-      const def = assetMap.get("ST-THN") || allAssets[0];
+      const def = (defaultAssetId && assetMap.get(defaultAssetId)) || assetMap.get("ST-THN") || allAssets[0];
       setNipp("");
       setNama("");
-      setJabatan("PJL");
+      setJabatan(def?.type === "jpl" ? "PJL" : "PPKA");
       setAssetId(def?.id || "ST-THN");
       setKedudukan(def?.name || "");
       setWilayah(def?.daop || "");

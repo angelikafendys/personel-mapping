@@ -7,15 +7,22 @@ import * as XLSX from "xlsx";
 import {
   CheckCircle2,
   Download,
+  FileText,
   FileUp,
   Plus,
   Search,
   ShieldAlert,
   Trash2,
+  X,
 } from "lucide-react";
 import type { IbprItem, IbprStatus } from "@/types/ibpr";
 import { useAppData } from "@/context/AppDataContext";
 import { classifyIbprScore } from "@/lib/risk";
+import {
+  downloadIbprTemplateExcel,
+  openIbprPdfPreview,
+  parseIbprExcelFile,
+} from "@/lib/ibprUtils";
 
 function IbprPageContent() {
   const searchParams = useSearchParams();
@@ -33,6 +40,8 @@ function IbprPageContent() {
   } = useAppData();
 
   const [search, setSearch] = useState("");
+  const [assetSearch, setAssetSearch] = useState("");
+  const [selectedAssetFilter, setSelectedAssetFilter] = useState(initialAssetParam || "");
   const [daopFilter, setDaopFilter] = useState("ALL");
   const [riskFilter, setRiskFilter] = useState("ALL");
   const [statusFilter, setStatusFilter] = useState("ALL");
@@ -60,20 +69,28 @@ function IbprPageContent() {
 
   const assetById = useMemo(() => new Map(allAssets.map((a) => [a.id, a])), [allAssets]);
 
+  const assetSearchMatches = useMemo(() => {
+    const q = assetSearch.trim().toLowerCase();
+    if (q.length < 2) return [];
+    return allAssets
+      .filter((a) => `${a.name} ${a.id} ${a.daop}`.toLowerCase().includes(q))
+      .slice(0, 8);
+  }, [assetSearch, allAssets]);
+
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
     return ibprItems.filter((item) => {
+      if (selectedAssetFilter && item.assetId !== selectedAssetFilter) return false;
       if (daopFilter !== "ALL" && item.daop !== daopFilter) return false;
       if (riskFilter !== "ALL" && item.tingkatRisiko !== riskFilter) return false;
       if (statusFilter !== "ALL" && item.status !== statusFilter) return false;
-      if (initialAssetParam && !search && item.assetId !== initialAssetParam) return false;
       if (q) {
         const hay = `${item.id} ${item.assetName} ${item.lokasi} ${item.bahaya} ${item.potensiRisiko} ${item.pic}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [ibprItems, daopFilter, riskFilter, statusFilter, search, initialAssetParam]);
+  }, [ibprItems, selectedAssetFilter, daopFilter, riskFilter, statusFilter, search]);
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -81,109 +98,18 @@ function IbprPageContent() {
     setUploadNotice("");
 
     try {
-      const buf = await file.arrayBuffer();
-      const wb = XLSX.read(buf, { type: "array" });
-
-      // Detect target asset automatically if filename mentions Tarahan or station/JPL
       let targetAsset = assetById.get(uploadTargetAssetId) || allAssets[0];
       if (file.name.toLowerCase().includes("tarahan")) {
-        const thn = allAssets.find((a) => a.id === "ST-THN" || a.name.toLowerCase().includes("tarahan"));
+        const thn = allAssets.find(
+          (a) => a.id === "ST-THN" || a.name.toLowerCase().includes("tarahan")
+        );
         if (thn) {
           targetAsset = thn;
           setUploadTargetAssetId(thn.id);
         }
       }
 
-      const items: IbprItem[] = [];
-
-      // Case A: Standard KAI IBPR Workbook ("DAFTAR RISIKO" sheet)
-      if (wb.SheetNames.includes("DAFTAR RISIKO")) {
-        const rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets["DAFTAR RISIKO"], {
-          header: 1,
-        });
-        for (let i = 12; i < rows.length; i++) {
-          const r = rows[i];
-          if (!r) continue;
-          const idCode = String(r[1] ?? "").trim();
-          const hazardText = String(r[2] ?? "").replace(/\s+/g, " ").trim();
-          if (!idCode || !idCode.startsWith("R-") || !hazardText) continue;
-
-          const kontrol = String(r[3] ?? "-").replace(/\r?\n/g, "; ").trim();
-          const ref = String(r[4] ?? "").trim();
-          const l = Math.min(5, Math.max(1, Number(r[10]) || 1));
-          const s = Math.min(5, Math.max(1, Number(r[11]) || 1));
-          const score = l * s;
-          const potRisiko = String(r[9] ?? "Risiko Operasional").replace(/\r?\n/g, ", ").trim();
-
-          items.push({
-            id: idCode,
-            assetId: targetAsset.id,
-            assetName: targetAsset.name,
-            assetType: targetAsset.type,
-            lokasi: targetAsset.name,
-            daop: targetAsset.daop,
-            kategori: "UA / UC",
-            bahaya: hazardText,
-            potensiRisiko: potRisiko,
-            dampak: potRisiko,
-            pengendalianExisting: ref ? `${kontrol} (Ref: ${ref})` : kontrol,
-            likelihood: l,
-            severity: s,
-            riskScore: score,
-            tingkatRisiko: classifyIbprScore(score),
-            rencanaMitigasi: String(r[13] ?? "-").replace(/\r?\n/g, "; ").trim(),
-            pic: String(r[15] ?? "-").trim(),
-            deadline: String(r[16] ?? "31 Des 2026").trim(),
-            status: "Open",
-            source: file.name,
-            updatedBy: user?.username,
-            updatedAt: new Date().toISOString().slice(0, 10),
-          });
-        }
-      } else {
-        // Case B: Simplified 13-column IBPR Excel Template
-        const sheet = wb.Sheets[wb.SheetNames[0]];
-        const jsonRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet);
-        jsonRows.forEach((r, idx) => {
-          const rowAssetId = String(r["ID Aset"] || r.assetId || targetAsset.id).trim();
-          const matched = assetById.get(rowAssetId) || targetAsset;
-          const bahayaVal = String(
-            r["Unsafe Action/Unsafe Condition"] || r.Bahaya || r.bahaya || ""
-          ).trim();
-          if (!bahayaVal) return;
-
-          const l = Math.min(5, Math.max(1, Number(r.Likelihood || r.likelihood) || 2));
-          const s = Math.min(5, Math.max(1, Number(r.Severity || r.severity) || 2));
-          const score = l * s;
-
-          items.push({
-            id: String(r["ID IBPR"] || r.id || `IBPR-${Date.now()}-${idx + 1}`).trim(),
-            assetId: matched.id,
-            assetName: matched.name,
-            assetType: matched.type,
-            lokasi: String(r.Lokasi || r.lokasi || matched.name).trim(),
-            daop: matched.daop,
-            kategori: "UA / UC",
-            bahaya: bahayaVal,
-            potensiRisiko: String(r["Potensi Risiko"] || r.potensiRisiko || "-").trim(),
-            dampak: String(r.Dampak || r.dampak || "-").trim(),
-            pengendalianExisting: String(
-              r["Pengendalian Existing"] || r.pengendalianExisting || "-"
-            ).trim(),
-            likelihood: l,
-            severity: s,
-            riskScore: score,
-            tingkatRisiko: classifyIbprScore(score),
-            rencanaMitigasi: String(r["Rencana Mitigasi"] || r.rencanaMitigasi || "-").trim(),
-            pic: String(r.PIC || r.pic || "-").trim(),
-            deadline: String(r.Deadline || r.deadline || "2026-12-31").trim(),
-            status: (String(r.Status || r.status || "Open") as IbprStatus) || "Open",
-            source: file.name,
-            updatedBy: user?.username,
-            updatedAt: new Date().toISOString().slice(0, 10),
-          });
-        });
-      }
+      const items = await parseIbprExcelFile(file, targetAsset, assetById, user?.username);
 
       if (items.length === 0) {
         setUploadNotice(
@@ -192,7 +118,7 @@ function IbprPageContent() {
       } else {
         setParsedPreview(items);
         setUploadNotice(
-          `Berhasil membaca ${items.length} poin IBPR dari ${file.name}. Klik "Konfirmasi Impor" untuk menyimpan & sinkron ke Google Sheets.`
+          `Berhasil membaca ${items.length} poin IBPR dari ${file.name} untuk ${targetAsset.name}. Klik "Konfirmasi Impor" untuk menyimpan & sinkron ke Google Sheets.`
         );
       }
     } catch (err) {
@@ -209,28 +135,20 @@ function IbprPageContent() {
   };
 
   const downloadTemplate = () => {
-    const sample = [
-      {
-        "ID IBPR": "IBPR-CUSTOM-001",
-        "ID Aset": "ST-THN",
-        Lokasi: "Stasiun TARAHAN",
-        "Unsafe Action/Unsafe Condition": "Contoh kondisi tidak aman di area wesel",
-        "Potensi Risiko": "KA Anjlok / Gangguan Langsiran",
-        Dampak: "Keterlambatan KA & kerusakan prasarana",
-        "Pengendalian Existing": "SOP Langsir & pengawasan PPKA",
-        Likelihood: 3,
-        Severity: 4,
-        "Tingkat Risiko": "Tinggi",
-        "Rencana Mitigasi": "Perbaikan peralatan persinyalan & pembinaan petugas",
-        PIC: "KUPT / KS",
-        Deadline: "2026-12-31",
-        Status: "Open",
-      },
-    ];
-    const ws = XLSX.utils.json_to_sheet(sample);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "Template_IBPR");
-    XLSX.writeFile(wb, "Template_Input_IBPR.xlsx");
+    const target = assetById.get(uploadTargetAssetId);
+    downloadIbprTemplateExcel(target?.id || "ST-THN", target?.name || "Stasiun TARAHAN");
+  };
+
+  const handlePreviewPdf = () => {
+    const target = selectedAssetFilter ? assetById.get(selectedAssetFilter) : null;
+    const title = target
+      ? `Laporan IBPR - ${target.name} (${target.id})`
+      : "Laporan Data IBPR Terintegrasi";
+    openIbprPdfPreview(
+      filteredItems,
+      title,
+      target ? `${target.daop} · Kepemilikan: ${target.ownership}` : "Seluruh Wilayah Lintas Jawa & Sumatera"
+    );
   };
 
   const exportAllIbpr = () => {
@@ -344,6 +262,13 @@ function IbprPageContent() {
           >
             <Download className="h-4 w-4" />
             Export Excel
+          </button>
+          <button
+            onClick={handlePreviewPdf}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-bold text-red-700 hover:bg-red-100"
+          >
+            <FileText className="h-4 w-4" />
+            Tampilkan PDF
           </button>
           <button
             onClick={() => {
@@ -599,16 +524,55 @@ function IbprPageContent() {
         </form>
       )}
 
-      {/* Filter & Table */}
+      {/* Filter & Search Aset + Table */}
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
-          <div className="relative flex-1 min-w-[220px]">
+          <div className="relative min-w-[240px] flex-1">
+            <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+            <input
+              type="text"
+              value={assetSearch}
+              onChange={(e) => setAssetSearch(e.target.value)}
+              placeholder="Search Aset (ketik Stasiun / JPL / Rumah Singgah)..."
+              className="w-full rounded-xl border border-blue-200 bg-blue-50/40 py-2 pl-9 pr-3 text-xs font-medium text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none"
+            />
+            {assetSearchMatches.length > 0 && (
+              <div className="absolute left-0 right-0 top-10 z-30 max-h-60 overflow-auto rounded-xl border border-slate-200 bg-white shadow-xl">
+                {assetSearchMatches.map((a) => (
+                  <button
+                    key={a.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedAssetFilter(a.id);
+                      setUploadTargetAssetId(a.id);
+                      setAssetId(a.id);
+                      setAssetSearch("");
+                    }}
+                    className="flex w-full items-center justify-between border-b border-slate-100 px-3 py-2 text-left text-xs hover:bg-blue-50"
+                  >
+                    <div>
+                      <span className="font-bold text-slate-900">{a.name}</span>{" "}
+                      <span className="font-mono text-[10px] text-slate-400">({a.id})</span>
+                      <p className="text-[10px] text-slate-500">
+                        {a.daop} &middot; Milik: {a.ownership}
+                      </p>
+                    </div>
+                    <span className="rounded bg-blue-100 px-2 py-0.5 text-[10px] font-bold text-blue-700">
+                      Pilih Aset
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="relative min-w-[200px] flex-1">
             <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Cari ID IBPR, lokasi, bahaya, PIC..."
+              placeholder="Cari teks bahaya, ID IBPR, PIC..."
               className="w-full rounded-xl border border-slate-200 py-2 pl-9 pr-3 text-xs focus:border-blue-500 focus:outline-none"
             />
           </div>
@@ -648,6 +612,24 @@ function IbprPageContent() {
             </select>
           </div>
         </div>
+
+        {selectedAssetFilter && (
+          <div className="mt-3 flex items-center justify-between rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2 text-xs text-blue-900">
+            <span>
+              Filter Aset Aktif:{" "}
+              <b>{assetById.get(selectedAssetFilter)?.name || selectedAssetFilter}</b> (
+              <code>{selectedAssetFilter}</code>) &middot; {filteredItems.length} poin IBPR
+            </span>
+            <button
+              type="button"
+              onClick={() => setSelectedAssetFilter("")}
+              className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11px] font-bold text-blue-700 hover:bg-blue-100"
+            >
+              <X className="h-3 w-3" />
+              Tampilkan Semua Aset
+            </button>
+          </div>
+        )}
 
         <div className="mt-3 overflow-x-auto">
           <table className="w-full text-left text-xs">
