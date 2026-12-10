@@ -3,10 +3,23 @@
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import * as XLSX from "xlsx";
-import { Download, FileUp, Plus, Search, Trash2, Users } from "lucide-react";
+import {
+  Download,
+  Edit3,
+  FileSpreadsheet,
+  FileUp,
+  Plus,
+  Search,
+  Trash2,
+  UserPlus,
+  Users,
+} from "lucide-react";
 import type { PersonnelJabatan, PersonnelNeed, PersonnelRecord } from "@/types/ibpr";
 import { useAppData } from "@/context/AppDataContext";
 import { calcPersonnelNeed, DEFAULT_SDM_PARAMS } from "@/lib/risk";
+import { exportTemplateSdmWorkbook, getSoonestCertExpiry } from "@/lib/certification";
+import { PersonnelFormModal } from "@/components/PersonnelFormModal";
+import { GoogleSheetImportModal } from "@/components/GoogleSheetImportModal";
 
 export default function PersonelPage() {
   const {
@@ -16,12 +29,10 @@ export default function PersonelPage() {
     personnelRoster,
     upsertPersonnelNeed,
     bulkImportPersonnelNeeds,
-    addOrUpdatePersonnel,
-    bulkImportPersonnel,
     deletePersonnel,
   } = useAppData();
 
-  const [tab, setTab] = useState<"kebutuhan" | "roster">("kebutuhan");
+  const [tab, setTab] = useState<"kebutuhan" | "roster">("roster");
   const [search, setSearch] = useState("");
   const [daopFilter, setDaopFilter] = useState("ALL");
   const [jabatanFilter, setJabatanFilter] = useState("ALL");
@@ -38,15 +49,10 @@ export default function PersonelPage() {
   const [organik, setOrganik] = useState(2);
   const [nonOrganik, setNonOrganik] = useState(1);
 
-  // Form Roster SDM
-  const [showRosterForm, setShowRosterForm] = useState(false);
-  const [nipp, setNipp] = useState("");
-  const [nama, setNama] = useState("");
-  const [rosterJabatan, setRosterJabatan] = useState<PersonnelJabatan>("PJL");
-  const [rosterAssetId, setRosterAssetId] = useState("ST-THN");
-  const [statusKepeg, setStatusKepeg] = useState<"Organik" | "Non Organik">("Organik");
-  const [noSertifikat, setNoSertifikat] = useState("");
-  const [masaBerlaku, setMasaBerlaku] = useState("2027-12-31");
+  // Modals for Roster (Template SDM JJ + Google Sheet)
+  const [personModalOpen, setPersonModalOpen] = useState(false);
+  const [editingPerson, setEditingPerson] = useState<PersonnelRecord | null>(null);
+  const [sheetImportOpen, setSheetImportOpen] = useState(false);
 
   const assetMap = useMemo(() => new Map(allAssets.map((a) => [a.id, a])), [allAssets]);
 
@@ -78,13 +84,15 @@ export default function PersonelPage() {
 
   const filteredRoster = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return personnelRoster.filter((p) => {
-      if (daopFilter !== "ALL" && p.wilayah !== daopFilter) return false;
-      if (jabatanFilter !== "ALL" && p.jabatan !== jabatanFilter) return false;
-      if (q && !`${p.nama} ${p.nipp} ${p.lokasi} ${p.jabatan}`.toLowerCase().includes(q))
-        return false;
-      return true;
-    });
+    return personnelRoster
+      .filter((p) => {
+        if (daopFilter !== "ALL" && p.wilayah !== daopFilter) return false;
+        if (jabatanFilter !== "ALL" && p.jabatan !== jabatanFilter) return false;
+        if (q && !`${p.nama} ${p.nipp} ${p.lokasi} ${p.jabatan} ${p.noSertifikat}`.toLowerCase().includes(q))
+          return false;
+        return true;
+      })
+      .map((p) => ({ person: p, cert: getSoonestCertExpiry(p) }));
   }, [personnelRoster, daopFilter, jabatanFilter, search]);
 
   const handleSaveNeed = async (e: React.FormEvent) => {
@@ -107,76 +115,6 @@ export default function PersonelPage() {
     };
     await upsertPersonnelNeed(need);
     setShowNeedForm(false);
-  };
-
-  const handleSaveRoster = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const asset = assetMap.get(rosterAssetId) || allAssets[0];
-    const person: PersonnelRecord = {
-      id: `PER-${Date.now()}`,
-      nipp,
-      nama,
-      jabatan: rosterJabatan,
-      assetId: asset.id,
-      lokasi: asset.name,
-      wilayah: asset.daop,
-      statusKepegawaian: statusKepeg,
-      noSertifikat: noSertifikat || "-",
-      masaBerlakuSertifikat: masaBerlaku,
-      statusSertifikasi: noSertifikat ? "Valid" : "Belum Ada",
-      statusAktif: "Aktif",
-    };
-    await addOrUpdatePersonnel(person);
-    setNipp("");
-    setNama("");
-    setNoSertifikat("");
-    setShowRosterForm(false);
-  };
-
-  const handleImportRosterExcel = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const buf = await file.arrayBuffer();
-    const wb = XLSX.read(buf, { type: "array" });
-    const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(wb.Sheets[wb.SheetNames[0]]);
-    const imported: PersonnelRecord[] = [];
-    rows.forEach((r, idx) => {
-      const nm = String(r.NAMA || r.Nama || r.nama || "").trim();
-      if (!nm) return;
-      const jabRaw = String(r.JABATAN || r.Jabatan || r.jabatan || "PJL").toUpperCase();
-      const jabatan: PersonnelJabatan = jabRaw.includes("PPKA")
-        ? "PPKA"
-        : jabRaw.includes("LANGSIR")
-        ? "Petugas Langsir"
-        : "PJL";
-      const kedudukan = String(r.KEDUDUKAN || r.Lokasi || r.lokasi || "").trim();
-      const matched = allAssets.find((a) =>
-        a.name.toLowerCase().includes(kedudukan.toLowerCase())
-      );
-
-      imported.push({
-        id: `PER-${Date.now()}-${idx}`,
-        nipp: String(r.NIPP || r.nipp || "-").trim(),
-        nama: nm,
-        jabatan,
-        assetId: matched?.id || "ST-THN",
-        lokasi: matched?.name || kedudukan || "-",
-        wilayah: String(r.WILAYAH || r.wilayah || matched?.daop || "-").trim(),
-        statusKepegawaian: String(r["PY GROUP"] || r.Status || "").toLowerCase().includes("non")
-          ? "Non Organik"
-          : "Organik",
-        noSertifikat: String(r["NO SERTIFIKAT"] || r.noSertifikat || "-").trim(),
-        masaBerlakuSertifikat: String(r["MASA BERLAKU"] || r.masaBerlakuSertifikat || "-").trim(),
-        statusSertifikasi: String(r["STATUS SERTIFIKASI"] || "").toLowerCase().includes("exp")
-          ? "Expired"
-          : "Valid",
-        statusAktif: "Aktif",
-      });
-    });
-    if (imported.length > 0) {
-      await bulkImportPersonnel(imported);
-    }
-    e.target.value = "";
   };
 
   const handleImportNeedsExcel = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -262,22 +200,12 @@ export default function PersonelPage() {
             </h1>
           </div>
           <p className="mt-1 text-xs text-slate-500">
-            Menggunakan rumus <code>Model kebutuhan personel SDM.xlsx</code> (Tempat &times; Shift &times;
-            Orang &times; Koefisien &times; Indeks) serta struktur <code>Template SDM JJ.xlsx</code>.
+            Menggunakan rumus <code>Model kebutuhan personel SDM.xlsx</code> serta input &amp; impor{" "}
+            <code>Template SDM JJ.xlsx</code> / Google Spreadsheet.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={() => setTab("kebutuhan")}
-            className={`rounded-xl px-4 py-2 text-xs font-bold ${
-              tab === "kebutuhan"
-                ? "bg-blue-600 text-white"
-                : "border border-slate-200 bg-white text-slate-700"
-            }`}
-          >
-            Kebutuhan SDM ({personnelNeeds.length})
-          </button>
           <button
             onClick={() => setTab("roster")}
             className={`rounded-xl px-4 py-2 text-xs font-bold ${
@@ -288,74 +216,206 @@ export default function PersonelPage() {
           >
             Roster Personel ({personnelRoster.length})
           </button>
+          <button
+            onClick={() => setTab("kebutuhan")}
+            className={`rounded-xl px-4 py-2 text-xs font-bold ${
+              tab === "kebutuhan"
+                ? "bg-blue-600 text-white"
+                : "border border-slate-200 bg-white text-slate-700"
+            }`}
+          >
+            Kebutuhan SDM ({personnelNeeds.length})
+          </button>
         </div>
       </div>
 
+      {/* Filter Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative">
+            <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Cari nama, NIPP, aset, sertifikat..."
+              className="rounded-xl border border-slate-200 bg-white py-2 pl-8 pr-3 text-xs"
+            />
+          </div>
+          <select
+            value={daopFilter}
+            onChange={(e) => setDaopFilter(e.target.value)}
+            className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
+          >
+            <option value="ALL">Semua Wilayah</option>
+            {daopList.map((d) => (
+              <option key={d} value={d}>
+                {d}
+              </option>
+            ))}
+          </select>
+          <select
+            value={jabatanFilter}
+            onChange={(e) => setJabatanFilter(e.target.value)}
+            className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
+          >
+            <option value="ALL">Semua Jabatan</option>
+            <option value="PJL">PJL</option>
+            <option value="PPKA">PPKA</option>
+            <option value="Petugas Langsir">Petugas Langsir</option>
+          </select>
+        </div>
+
+        {tab === "roster" ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => setSheetImportOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+            >
+              <FileSpreadsheet className="h-4 w-4" />
+              Impor Google Sheet / Template SDM JJ
+            </button>
+            <button
+              onClick={() =>
+                exportTemplateSdmWorkbook(personnelRoster, "Template_SDM_JJ_Export.xlsx")
+              }
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <Download className="h-4 w-4" />
+              Export Template SDM JJ
+            </button>
+            <button
+              onClick={() => {
+                setEditingPerson(null);
+                setPersonModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700"
+            >
+              <UserPlus className="h-4 w-4" />
+              Input Data Personel
+            </button>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+              <FileUp className="h-4 w-4" />
+              Impor Excel SDM
+              <input
+                type="file"
+                accept=".xlsx,.xls"
+                onChange={handleImportNeedsExcel}
+                className="hidden"
+              />
+            </label>
+            <button
+              onClick={exportNeedsExcel}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <Download className="h-4 w-4" />
+              Export Excel
+            </button>
+            <button
+              onClick={() => setShowNeedForm(!showNeedForm)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700"
+            >
+              <Plus className="h-4 w-4" />
+              Input / Hitung Formasi
+            </button>
+          </div>
+        )}
+      </div>
+
+      {tab === "roster" && (
+        <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-slate-50 text-[11px] uppercase text-slate-500">
+              <tr>
+                <th className="px-3 py-2.5">NIPP</th>
+                <th className="px-3 py-2.5">Nama</th>
+                <th className="px-3 py-2.5">Jabatan</th>
+                <th className="px-3 py-2.5">Kedudukan / Aset</th>
+                <th className="px-3 py-2.5">Wilayah</th>
+                <th className="px-3 py-2.5">Kepegawaian</th>
+                <th className="px-3 py-2.5">Sertifikasi &amp; Masa Berlaku</th>
+                <th className="px-3 py-2.5 text-right">Aksi</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {filteredRoster.map(({ person, cert }) => (
+                <tr key={person.id} className="hover:bg-slate-50">
+                  <td className="px-3 py-2.5 font-mono font-bold text-slate-700">{person.nipp}</td>
+                  <td className="px-3 py-2.5 font-semibold text-slate-900">{person.nama}</td>
+                  <td className="px-3 py-2.5">{person.jabatan}</td>
+                  <td className="px-3 py-2.5">
+                    <Link
+                      href={`/map?asset=${encodeURIComponent(person.assetId)}`}
+                      className="font-semibold text-blue-600 hover:underline"
+                    >
+                      {person.lokasi}
+                    </Link>
+                  </td>
+                  <td className="px-3 py-2.5 text-slate-600">{person.wilayah}</td>
+                  <td className="px-3 py-2.5">
+                    <div>{person.statusKepegawaian}</div>
+                    <span className="text-[10px] text-slate-400">{person.statusAktif}</span>
+                  </td>
+                  <td className="px-3 py-2.5">
+                    <div>{person.noSertifikat}</div>
+                    <div className="mt-0.5 flex items-center gap-1.5">
+                      <span className="text-[10px] text-slate-400">
+                        Exp: {cert.expiryDate || "-"}
+                      </span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                          cert.urgency === "expired"
+                            ? "bg-red-100 text-red-700"
+                            : cert.urgency === "critical"
+                            ? "bg-orange-100 text-orange-700"
+                            : cert.urgency === "warning"
+                            ? "bg-amber-100 text-amber-800"
+                            : cert.urgency === "valid"
+                            ? "bg-emerald-100 text-emerald-700"
+                            : "bg-slate-100 text-slate-600"
+                        }`}
+                      >
+                        {cert.urgency === "expired"
+                          ? "Expired"
+                          : cert.urgency === "critical" || cert.urgency === "warning"
+                          ? `${cert.daysLeft} hr lagi`
+                          : cert.urgency === "valid"
+                          ? "Valid"
+                          : "Belum Ada"}
+                      </span>
+                    </div>
+                  </td>
+                  <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        onClick={() => {
+                          setEditingPerson(person);
+                          setPersonModalOpen(true);
+                        }}
+                        className="inline-flex items-center gap-1 font-semibold text-blue-600 hover:underline"
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                        Edit
+                      </button>
+                      <button
+                        onClick={() => deletePersonnel(person.id)}
+                        className="text-slate-400 hover:text-red-600"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
       {tab === "kebutuhan" && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative">
-                <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
-                <input
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Cari aset / wilayah..."
-                  className="rounded-xl border border-slate-200 bg-white py-2 pl-8 pr-3 text-xs"
-                />
-              </div>
-              <select
-                value={daopFilter}
-                onChange={(e) => setDaopFilter(e.target.value)}
-                className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
-              >
-                <option value="ALL">Semua Wilayah</option>
-                {daopList.map((d) => (
-                  <option key={d} value={d}>
-                    {d}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={jabatanFilter}
-                onChange={(e) => setJabatanFilter(e.target.value)}
-                className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
-              >
-                <option value="ALL">Semua Jabatan</option>
-                <option value="PJL">PJL</option>
-                <option value="PPKA">PPKA</option>
-                <option value="Petugas Langsir">Petugas Langsir</option>
-              </select>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
-                <FileUp className="h-4 w-4" />
-                Impor Excel SDM
-                <input
-                  type="file"
-                  accept=".xlsx,.xls"
-                  onChange={handleImportNeedsExcel}
-                  className="hidden"
-                />
-              </label>
-              <button
-                onClick={exportNeedsExcel}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                <Download className="h-4 w-4" />
-                Export Excel
-              </button>
-              <button
-                onClick={() => setShowNeedForm(!showNeedForm)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700"
-              >
-                <Plus className="h-4 w-4" />
-                Input / Hitung Formasi
-              </button>
-            </div>
-          </div>
-
           {showNeedForm && (
             <form
               onSubmit={handleSaveNeed}
@@ -556,165 +616,16 @@ export default function PersonelPage() {
         </div>
       )}
 
-      {tab === "roster" && (
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="relative">
-              <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
-              <input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Cari NIPP, nama, sertifikat..."
-                className="rounded-xl border border-slate-200 bg-white py-2 pl-8 pr-3 text-xs"
-              />
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
-                <FileUp className="h-4 w-4" />
-                Impor Template SDM JJ (.xlsx)
-                <input
-                  type="file"
-                  accept=".xlsx,.xls"
-                  onChange={handleImportRosterExcel}
-                  className="hidden"
-                />
-              </label>
-              <button
-                onClick={() => setShowRosterForm(!showRosterForm)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700"
-              >
-                <Plus className="h-4 w-4" />
-                Tambah Personel
-              </button>
-            </div>
-          </div>
-
-          {showRosterForm && (
-            <form
-              onSubmit={handleSaveRoster}
-              className="rounded-2xl border border-blue-200 bg-white p-5 shadow-sm text-xs"
-            >
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <input
-                  required
-                  value={nipp}
-                  onChange={(e) => setNipp(e.target.value)}
-                  placeholder="NIPP"
-                  className="rounded-xl border border-slate-300 p-2"
-                />
-                <input
-                  required
-                  value={nama}
-                  onChange={(e) => setNama(e.target.value)}
-                  placeholder="Nama Lengkap"
-                  className="rounded-xl border border-slate-300 p-2"
-                />
-                <select
-                  value={rosterJabatan}
-                  onChange={(e) => setRosterJabatan(e.target.value as PersonnelJabatan)}
-                  className="rounded-xl border border-slate-300 p-2"
-                >
-                  <option value="PJL">PJL</option>
-                  <option value="PPKA">PPKA</option>
-                  <option value="Petugas Langsir">Petugas Langsir</option>
-                </select>
-                <select
-                  value={rosterAssetId}
-                  onChange={(e) => setRosterAssetId(e.target.value)}
-                  className="rounded-xl border border-slate-300 p-2"
-                >
-                  {allAssets.slice(0, 400).map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name} ({a.id})
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={statusKepeg}
-                  onChange={(e) =>
-                    setStatusKepeg(e.target.value as "Organik" | "Non Organik")
-                  }
-                  className="rounded-xl border border-slate-300 p-2"
-                >
-                  <option value="Organik">Organik</option>
-                  <option value="Non Organik">Non Organik</option>
-                </select>
-                <input
-                  value={noSertifikat}
-                  onChange={(e) => setNoSertifikat(e.target.value)}
-                  placeholder="No Sertifikat DJKA / Kecakapan"
-                  className="rounded-xl border border-slate-300 p-2"
-                />
-                <input
-                  type="date"
-                  value={masaBerlaku}
-                  onChange={(e) => setMasaBerlaku(e.target.value)}
-                  className="rounded-xl border border-slate-300 p-2"
-                />
-              </div>
-              <div className="mt-3 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowRosterForm(false)}
-                  className="rounded-xl px-4 py-2 font-semibold text-slate-600"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  className="rounded-xl bg-blue-600 px-4 py-2 font-bold text-white"
-                >
-                  Simpan Personel
-                </button>
-              </div>
-            </form>
-          )}
-
-          <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 text-[11px] uppercase text-slate-500">
-                <tr>
-                  <th className="px-3 py-2.5">NIPP</th>
-                  <th className="px-3 py-2.5">Nama</th>
-                  <th className="px-3 py-2.5">Jabatan</th>
-                  <th className="px-3 py-2.5">Kedudukan / Aset</th>
-                  <th className="px-3 py-2.5">Wilayah</th>
-                  <th className="px-3 py-2.5">Kepegawaian</th>
-                  <th className="px-3 py-2.5">Sertifikat</th>
-                  <th className="px-3 py-2.5 text-right">Aksi</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredRoster.map((p) => (
-                  <tr key={p.id} className="hover:bg-slate-50">
-                    <td className="px-3 py-2.5 font-mono font-bold text-slate-700">{p.nipp}</td>
-                    <td className="px-3 py-2.5 font-semibold text-slate-900">{p.nama}</td>
-                    <td className="px-3 py-2.5">{p.jabatan}</td>
-                    <td className="px-3 py-2.5">{p.lokasi}</td>
-                    <td className="px-3 py-2.5 text-slate-600">{p.wilayah}</td>
-                    <td className="px-3 py-2.5">{p.statusKepegawaian}</td>
-                    <td className="px-3 py-2.5">
-                      <div>{p.noSertifikat}</div>
-                      <span className="text-[10px] text-slate-400">
-                        Exp: {p.masaBerlakuSertifikat}
-                      </span>
-                    </td>
-                    <td className="px-3 py-2.5 text-right">
-                      <button
-                        onClick={() => deletePersonnel(p.id)}
-                        className="text-slate-400 hover:text-red-600"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
+      {/* Modals */}
+      <PersonnelFormModal
+        open={personModalOpen}
+        initialPerson={editingPerson}
+        onClose={() => setPersonModalOpen(false)}
+      />
+      <GoogleSheetImportModal
+        open={sheetImportOpen}
+        onClose={() => setSheetImportOpen(false)}
+      />
     </div>
   );
 }

@@ -141,10 +141,30 @@ export interface PersonnelRecord {
   assetId: string;
   lokasi: string;
   wilayah: string;
+  kedudukan?: string;
+  pyGroup?: string;
+  unitCode?: string;
   statusKepegawaian: "Organik" | "Non Organik";
+  tmtBekerja?: string;
+  tmtJabatan?: string;
+  tmtPensiun?: string;
+  tahunPensiun?: string;
+  ijazah?: string;
   noSertifikat: string;
   masaBerlakuSertifikat: string;
-  statusSertifikasi: "Valid" | "Expired" | "Belum Ada";
+  sertifikasiDimiliki?: string;
+  sertifikasiStandar?: string;
+  kesesuaianSertifikasi?: string;
+  statusSertifikasi: "Valid" | "Hampir Habis" | "Expired" | "Belum Ada";
+  pengajuanSelanjutnya?: string;
+  noSertifikatPemeriksa?: string;
+  masaBerlakuPemeriksa?: string;
+  noSertifikatPerawat?: string;
+  masaBerlakuPerawat?: string;
+  noSertifikatAsp?: string;
+  masaBerlakuAsp?: string;
+  noSertifikatDjka2?: string;
+  masaBerlakuDjka2?: string;
   statusAktif: "Aktif" | "Cuti" | "Diklat" | "Non Aktif";
 }
 
