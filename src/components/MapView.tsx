@@ -139,6 +139,8 @@ export default function MapView({ initialAssetId }: { initialAssetId?: string | 
   useEffect(() => {
     if (!mapContainerRef.current || mapRef.current) return;
 
+    maplibregl.setWorkerUrl("/maplibre-gl-worker.mjs");
+
     const map = new maplibregl.Map({
       container: mapContainerRef.current,
       style: CARTO_GL_STYLES.voyager.styleUrl,
@@ -255,7 +257,7 @@ export default function MapView({ initialAssetId }: { initialAssetId?: string | 
   // Sync Jalur Rel GeoJSON layer onto MapLibre
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !map.isStyleLoaded()) return;
+    if (!map || styleVersion === 0) return;
 
     const sourceId = "jalur-rel-source";
     const activeLayerId = "jalur-rel-active";
@@ -352,7 +354,7 @@ export default function MapView({ initialAssetId }: { initialAssetId?: string | 
   // Sync CARTO 3 GeoJSON layers onto MapLibre
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !map.isStyleLoaded()) return;
+    if (!map || styleVersion === 0) return;
 
     // Remove stale carto layers first
     const style = map.getStyle();

@@ -37,6 +37,7 @@ export async function middleware(req: NextRequest) {
     pathname.startsWith("/api/auth") ||
     pathname.startsWith("/_next") ||
     pathname.startsWith("/data/") ||
+    pathname === "/maplibre-gl-worker.mjs" ||
     pathname === "/favicon.ico"
   ) {
     return NextResponse.next();
