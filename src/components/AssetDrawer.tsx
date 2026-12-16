@@ -24,6 +24,7 @@ import {
   downloadIbprTemplateExcel,
   openIbprPdfPreview,
   parseIbprExcelFile,
+  parseIbprPdfFile,
 } from "@/lib/ibprUtils";
 import { getRetirementStatus, getSoonestCertExpiry } from "@/lib/certification";
 import { PersonnelFormModal } from "@/components/PersonnelFormModal";
@@ -174,10 +175,15 @@ export function AssetDrawer({
     if (!file) return;
     setIbprImportNotice("");
     try {
-      const parsed = await parseIbprExcelFile(file, asset, assetById, user?.username);
+      const isPdf = file.name.toLowerCase().endsWith(".pdf");
+      const parsed = isPdf
+        ? await parseIbprPdfFile(file, asset, user?.username)
+        : await parseIbprExcelFile(file, asset, assetById, user?.username);
       if (parsed.length === 0) {
         setIbprImportNotice(
-          "Tidak ditemukan baris IBPR yang sesuai template pada file tersebut."
+          isPdf
+            ? "Tidak ditemukan baris IBPR yang terbaca pada PDF tersebut."
+            : "Tidak ditemukan baris IBPR yang sesuai template pada file tersebut."
         );
       } else {
         // Ensure imported points attach to this clicked asset if they came from generic template
@@ -318,10 +324,10 @@ export function AssetDrawer({
                 {editable && (
                   <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-bold text-indigo-800 hover:bg-indigo-100">
                     <FileUp className="h-3.5 w-3.5" />
-                    Import Excel
+                    Import Excel/PDF
                     <input
                       type="file"
-                      accept=".xlsx,.xls"
+                      accept=".xlsx,.xls,.pdf"
                       onChange={handleImportIbprFile}
                       className="hidden"
                     />
@@ -602,7 +608,9 @@ export function AssetDrawer({
                               {p.nama} <span className="font-mono text-slate-400">({p.nipp})</span>
                             </p>
                             <p className="text-[11px] text-slate-500">
-                              {p.jabatan} &middot; {p.statusKepegawaian} &middot; Sertifikat: {p.noSertifikat || "-"}
+                              {p.jabatan}
+                              {p.kedudukan ? ` · Kedudukan: ${p.kedudukan}` : ""} &middot;{" "}
+                              {p.statusKepegawaian} &middot; Sertifikat: {p.noSertifikat || "-"}
                             </p>
                           </div>
                           <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700">

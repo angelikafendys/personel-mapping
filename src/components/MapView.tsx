@@ -104,6 +104,7 @@ export default function MapView({ initialAssetId }: { initialAssetId?: string | 
     rumahList,
     allAssets,
     daopList,
+    personnelRoster,
     getAssetRisk,
   } = useAppData();
 
@@ -428,6 +429,20 @@ export default function MapView({ initialAssetId }: { initialAssetId?: string | 
     });
   }, [cartoLayers, styleVersion]);
 
+  const rosterByAsset = useMemo(() => {
+    const map = new Map<string, { count: number; kedudukan: string[] }>();
+    personnelRoster.forEach((p) => {
+      if (!p.assetId) return;
+      const cur = map.get(p.assetId) || { count: 0, kedudukan: [] };
+      cur.count += 1;
+      if (p.kedudukan && p.kedudukan !== "-" && !cur.kedudukan.includes(p.kedudukan)) {
+        cur.kedudukan.push(p.kedudukan);
+      }
+      map.set(p.assetId, cur);
+    });
+    return map;
+  }, [personnelRoster]);
+
   const filteredAssets = useMemo(() => {
     const q = searchText.trim().toLowerCase();
     const list: AnyAsset[] = [];
@@ -483,15 +498,24 @@ export default function MapView({ initialAssetId }: { initialAssetId?: string | 
       else if (asset.type === "rumah_istirahat") markerColor = "#0d9488";
 
       const el = createMarkerElement(asset, markerColor, isShortage);
+      const rosterInfo = rosterByAsset.get(asset.id);
+      const kedudukanLine =
+        rosterInfo && rosterInfo.kedudukan.length > 0
+          ? `<br/><span style="color:#1d4ed8">Kedudukan: ${rosterInfo.kedudukan.slice(0, 2).join(", ")} (${rosterInfo.count} org)</span>`
+          : rosterInfo
+          ? `<br/><span style="color:#1d4ed8">Personel bertugas: ${rosterInfo.count} org</span>`
+          : "";
       const shortageLine = isShortage
         ? `<br/><span style="color:#dc2626;font-weight:700">⚠ Kekurangan ${risk.shortageTotal} personel</span>`
-        : `<br/><span style="color:#15803d">Personel tercukupi</span>`;
+        : rosterInfo && rosterInfo.count > 0
+        ? `<br/><span style="color:#15803d">Personel tercukupi</span>`
+        : `<br/><span style="color:#64748b">Belum ada data personel di kedudukan</span>`;
 
       el.addEventListener("mouseenter", () => {
         hoverPopupRef.current
           ?.setLngLat([asset.lon, asset.lat])
           .setHTML(
-            `<div style="padding:8px 10px;font-size:11px"><b>${asset.name}</b><br/>${asset.daop} &middot; Milik: ${asset.ownership}${shortageLine}</div>`
+            `<div style="padding:8px 10px;font-size:11px"><b>${asset.name}</b><br/>${asset.daop} &middot; Milik: ${asset.ownership}${kedudukanLine}${shortageLine}</div>`
           )
           .addTo(map);
       });
@@ -540,6 +564,7 @@ export default function MapView({ initialAssetId }: { initialAssetId?: string | 
   };
 
   const activeCardRisk = activeCardAsset ? getAssetRisk(activeCardAsset) : null;
+  const activeCardRoster = activeCardAsset ? rosterByAsset.get(activeCardAsset.id) : undefined;
 
   return (
     <div className="relative h-[calc(100vh-3.5rem)] w-full overflow-hidden">
@@ -767,7 +792,12 @@ export default function MapView({ initialAssetId }: { initialAssetId?: string | 
               <h3 className="mt-1.5 text-sm font-bold text-slate-900">
                 {activeCardAsset.name}
               </h3>
-              <p className="text-[11px] text-slate-500">{activeCardAsset.daop}</p>
+              <p className="text-[11px] text-slate-500">
+                {activeCardAsset.daop}
+                {activeCardRoster && activeCardRoster.kedudukan.length > 0
+                  ? ` · Kedudukan: ${activeCardRoster.kedudukan.join(", ")}`
+                  : ""}
+              </p>
             </div>
             <button
               onClick={() => setActiveCardAsset(null)}
@@ -798,7 +828,7 @@ export default function MapView({ initialAssetId }: { initialAssetId?: string | 
               }}
               className="rounded-xl bg-indigo-600 py-2 text-[11px] font-bold text-white shadow-sm hover:bg-indigo-700"
             >
-              Personel
+              Personel ({activeCardRoster?.count || 0})
             </button>
             <button
               onClick={() => {

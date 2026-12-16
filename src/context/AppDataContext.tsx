@@ -30,6 +30,14 @@ const LS_STASIUN = "kai_ibpr_v2_stasiun";
 const LS_JPL = "kai_ibpr_v2_jpl";
 const LS_RUMAH = "kai_ibpr_v2_rumah";
 const LS_SHEETS_URL = "kai_ibpr_v1_sheets_url";
+const LS_SHEETS_EDIT_URL = "kai_ibpr_v1_sheets_edit_url";
+
+export interface SdmMeta {
+  mutasiCount: number;
+  keluarCount: number;
+  octCount: number;
+  novCount: number;
+}
 
 interface AppDataContextValue {
   loading: boolean;
@@ -45,11 +53,14 @@ interface AppDataContextValue {
   ibprItems: IbprItem[];
   personnelNeeds: PersonnelNeed[];
   personnelRoster: PersonnelRecord[];
+  sdmMeta: SdmMeta;
   temuanStasiun: TemuanStasiunItem[];
   trainingSchedules: TrainingScheduleItem[];
   facilities: FacilityItem[];
   sheetsUrl: string;
   setSheetsUrl: (url: string) => void;
+  sheetsEditUrl: string;
+  setSheetsEditUrl: (url: string) => void;
   syncStatus: "idle" | "syncing" | "ok" | "error";
   syncMessage: string;
   lastSyncedAt: string | null;
@@ -147,6 +158,12 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
   const [ibprItems, setIbprItems] = useState<IbprItem[]>([]);
   const [personnelNeeds, setPersonnelNeeds] = useState<PersonnelNeed[]>([]);
   const [personnelRoster, setPersonnelRoster] = useState<PersonnelRecord[]>([]);
+  const [sdmMeta, setSdmMeta] = useState<SdmMeta>({
+    mutasiCount: 0,
+    keluarCount: 0,
+    octCount: 0,
+    novCount: 0,
+  });
   const [temuanStasiun, setTemuanStasiun] = useState<TemuanStasiunItem[]>([]);
   const [trainingSchedules, setTrainingSchedules] = useState<TrainingScheduleItem[]>([]);
   const [facilities, setFacilities] = useState<FacilityItem[]>([]);
@@ -157,6 +174,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
   const [initialTemuan, setInitialTemuan] = useState<TemuanStasiunItem[]>([]);
 
   const [sheetsUrl, setSheetsUrlState] = useState<string>("");
+  const [sheetsEditUrl, setSheetsEditUrlState] = useState<string>("");
   const [syncStatus, setSyncStatus] = useState<"idle" | "syncing" | "ok" | "error">("idle");
   const [syncMessage, setSyncMessage] = useState<string>("");
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
@@ -180,6 +198,14 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     setSheetsUrlState(clean);
     if (typeof window !== "undefined") {
       localStorage.setItem(LS_SHEETS_URL, clean);
+    }
+  }, []);
+
+  const setSheetsEditUrl = useCallback((url: string) => {
+    const clean = url.trim();
+    setSheetsEditUrlState(clean);
+    if (typeof window !== "undefined") {
+      localStorage.setItem(LS_SHEETS_EDIT_URL, clean);
     }
   }, []);
 
@@ -327,7 +353,10 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         await refreshUser();
         const savedUrl =
           typeof window !== "undefined" ? localStorage.getItem(LS_SHEETS_URL) || "" : "";
+        const savedEditUrl =
+          typeof window !== "undefined" ? localStorage.getItem(LS_SHEETS_EDIT_URL) || "" : "";
         if (active && savedUrl) setSheetsUrlState(savedUrl);
+        if (active && savedEditUrl) setSheetsEditUrlState(savedEditUrl);
 
         const [jalurR, staR, jplR, jplSumR, rumahR, ibprR, sdmR, temuanR] = await Promise.all([
           fetch("/data/jalur.json").then((r) => r.json()),
@@ -355,6 +384,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         setInitialIbpr(ibprR);
         setInitialNeeds(sdmR.kebutuhan || []);
         setInitialRoster(sdmR.personel || []);
+        if (sdmR.meta) setSdmMeta(sdmR.meta);
         setInitialTemuan(temuanR || []);
 
         const lsIbpr = localStorage.getItem(LS_IBPR);
@@ -722,11 +752,14 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         ibprItems,
         personnelNeeds,
         personnelRoster,
+        sdmMeta,
         temuanStasiun,
         trainingSchedules,
         facilities,
         sheetsUrl,
         setSheetsUrl,
+        sheetsEditUrl,
+        setSheetsEditUrl,
         syncStatus,
         syncMessage,
         lastSyncedAt,

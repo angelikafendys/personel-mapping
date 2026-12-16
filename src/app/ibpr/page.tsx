@@ -3,7 +3,6 @@
 import React, { Suspense, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import * as XLSX from "xlsx";
 import {
   CheckCircle2,
   Download,
@@ -20,8 +19,10 @@ import { useAppData } from "@/context/AppDataContext";
 import { classifyIbprScore } from "@/lib/risk";
 import {
   downloadIbprTemplateExcel,
+  exportIbprKaiTemplateExcel,
   openIbprPdfPreview,
   parseIbprExcelFile,
+  parseIbprPdfFile,
 } from "@/lib/ibprUtils";
 
 function IbprPageContent() {
@@ -109,11 +110,16 @@ function IbprPageContent() {
         }
       }
 
-      const items = await parseIbprExcelFile(file, targetAsset, assetById, user?.username);
+      const isPdf = file.name.toLowerCase().endsWith(".pdf");
+      const items = isPdf
+        ? await parseIbprPdfFile(file, targetAsset, user?.username)
+        : await parseIbprExcelFile(file, targetAsset, assetById, user?.username);
 
       if (items.length === 0) {
         setUploadNotice(
-          "Tidak ditemukan baris IBPR yang terbaca. Pastikan file memakai format KAI (sheet DAFTAR RISIKO) atau Template 13 kolom."
+          isPdf
+            ? "Tidak ditemukan baris IBPR yang terbaca pada PDF tersebut. Pastikan PDF berisi tabel teks IBPR yang dapat diseleksi."
+            : "Tidak ditemukan baris IBPR yang terbaca. Pastikan file memakai format KAI (sheet DAFTAR RISIKO) atau Template 13 kolom."
         );
       } else {
         setParsedPreview(items);
@@ -122,7 +128,7 @@ function IbprPageContent() {
         );
       }
     } catch (err) {
-      setUploadNotice(`Gagal membaca file Excel: ${String(err)}`);
+      setUploadNotice(`Gagal membaca file: ${String(err)}`);
     }
     e.target.value = "";
   };
@@ -152,28 +158,17 @@ function IbprPageContent() {
   };
 
   const exportAllIbpr = () => {
-    const rows = filteredItems.map((i) => ({
-      "ID IBPR": i.id,
-      "ID Aset": i.assetId,
-      Lokasi: i.lokasi,
-      Wilayah: i.daop,
-      "Unsafe Action/Unsafe Condition": i.bahaya,
-      "Potensi Risiko": i.potensiRisiko,
-      Dampak: i.dampak,
-      "Pengendalian Existing": i.pengendalianExisting,
-      Likelihood: i.likelihood,
-      Severity: i.severity,
-      "Skor Risiko": i.riskScore,
-      "Tingkat Risiko": i.tingkatRisiko,
-      "Rencana Mitigasi": i.rencanaMitigasi,
-      PIC: i.pic,
-      Deadline: i.deadline,
-      Status: i.status,
-    }));
-    const ws = XLSX.utils.json_to_sheet(rows);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "IBPR_Export");
-    XLSX.writeFile(wb, "Export_Data_IBPR.xlsx");
+    const target = selectedAssetFilter ? assetById.get(selectedAssetFilter) : null;
+    const filename = target
+      ? `IBPR_${target.name.replace(/[^a-zA-Z0-9_-]+/g, "_")}.xlsx`
+      : "IBPR_Export_KAI.xlsx";
+    exportIbprKaiTemplateExcel(
+      filteredItems,
+      filename,
+      target ? target.name.toUpperCase() : "UNIT OPERASI & JALAN REL",
+      target ? target.daop : "SELURUH WILAYAH KERJA",
+      target ? `Aset ${target.id}` : "Terintegrasi"
+    );
   };
 
   const handleFormSubmit = async (e: React.FormEvent) => {
@@ -309,10 +304,10 @@ function IbprPageContent() {
               ))}
             </select>
             <label className="cursor-pointer rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700">
-              Pilih File .xlsx
+              Pilih File (.xlsx / .pdf)
               <input
                 type="file"
-                accept=".xlsx,.xls"
+                accept=".xlsx,.xls,.pdf"
                 onChange={handleFileUpload}
                 className="hidden"
               />

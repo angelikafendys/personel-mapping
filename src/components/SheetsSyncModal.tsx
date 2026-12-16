@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { CheckCircle2, CloudDownload, CloudUpload, FileSpreadsheet, X } from "lucide-react";
+import { CheckCircle2, CloudDownload, CloudUpload, ExternalLink, FileSpreadsheet, X } from "lucide-react";
 import { useAppData } from "@/context/AppDataContext";
 
 export function SheetsSyncModal({
@@ -14,6 +14,8 @@ export function SheetsSyncModal({
   const {
     sheetsUrl,
     setSheetsUrl,
+    sheetsEditUrl,
+    setSheetsEditUrl,
     syncStatus,
     syncMessage,
     lastSyncedAt,
@@ -26,11 +28,13 @@ export function SheetsSyncModal({
   } = useAppData();
 
   const [draftUrl, setDraftUrl] = useState(sheetsUrl);
+  const [draftEditUrl, setDraftEditUrl] = useState(sheetsEditUrl);
 
   if (!open) return null;
 
   const handleSave = () => {
     setSheetsUrl(draftUrl);
+    setSheetsEditUrl(draftEditUrl);
   };
 
   return (
@@ -59,6 +63,41 @@ export function SheetsSyncModal({
         </div>
 
         <div className="mt-4 space-y-4">
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600">
+              URL Google Spreadsheet (untuk Edit Langsung)
+            </label>
+            <div className="mt-1.5 flex gap-2">
+              <input
+                type="url"
+                value={draftEditUrl}
+                onChange={(e) => setDraftEditUrl(e.target.value)}
+                placeholder="https://docs.google.com/spreadsheets/d/.../edit"
+                className="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none"
+              />
+              <button
+                onClick={handleSave}
+                className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800"
+              >
+                Simpan
+              </button>
+              {draftEditUrl && (
+                <a
+                  href={draftEditUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  Buka
+                </a>
+              )}
+            </div>
+            <p className="mt-1 text-xs text-slate-500">
+              Tempel link Google Spreadsheet agar tombol <b>Edit di Spreadsheet</b> di setiap halaman langsung membuka file kerja Anda.
+            </p>
+          </div>
+
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600">
               URL Web App Google Apps Script (…/exec)

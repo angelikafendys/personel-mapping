@@ -22,7 +22,8 @@ export async function parseIbprExcelFile(
       if (!r) continue;
       const idCode = String(r[1] ?? "").trim();
       const hazardText = String(r[2] ?? "").replace(/\s+/g, " ").trim();
-      if (!idCode || !idCode.startsWith("R-") || !hazardText) continue;
+      if (!idCode || !hazardText || idCode === "(1)\nID" || idCode.startsWith("(")) continue;
+      if (i === 12 && idCode.toUpperCase().includes("ID")) continue;
 
       const kontrol = String(r[3] ?? "-").replace(/\r?\n/g, "; ").trim();
       const ref = String(r[4] ?? "").trim();
@@ -105,29 +106,283 @@ export async function parseIbprExcelFile(
   return items;
 }
 
-export function downloadIbprTemplateExcel(defaultAssetId = "ST-THN", defaultLokasi = "Stasiun TARAHAN") {
-  const sample = [
-    {
-      "ID IBPR": "IBPR-CUSTOM-001",
-      "ID Aset": defaultAssetId,
-      Lokasi: defaultLokasi,
-      "Unsafe Action/Unsafe Condition": "Contoh kondisi tidak aman di area wesel / perlintasan",
-      "Potensi Risiko": "KA Anjlok / Gangguan Langsiran / Temperan",
-      Dampak: "Keterlambatan KA & kerusakan prasarana",
-      "Pengendalian Existing": "SOP Langsir / Pengawasan PJL & PPKA",
-      Likelihood: 3,
-      Severity: 4,
-      "Tingkat Risiko": "Tinggi",
-      "Rencana Mitigasi": "Perbaikan peralatan persinyalan & pembinaan petugas",
-      PIC: "KUPT / KS",
-      Deadline: "2026-12-31",
-      Status: "Open",
-    },
+export async function parseIbprPdfFile(
+  file: File,
+  defaultAsset: AnyAsset,
+  username?: string
+): Promise<IbprItem[]> {
+  const pdfjs = await import("pdfjs-dist");
+  pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
+
+  const buf = await file.arrayBuffer();
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(buf) }).promise;
+
+  const fullLines: string[] = [];
+  for (let p = 1; p <= doc.numPages; p++) {
+    const page = await doc.getPage(p);
+    const content = await page.getTextContent();
+    // Group items by Y coordinate into lines
+    const byY = new Map<number, Array<{ x: number; str: string }>>();
+    for (const item of content.items) {
+      if (!("str" in item) || !item.str.trim()) continue;
+      const y = Math.round((item.transform?.[5] ?? 0) / 4) * 4;
+      const x = item.transform?.[4] ?? 0;
+      const arr = byY.get(y) || [];
+      arr.push({ x, str: item.str });
+      byY.set(y, arr);
+    }
+    const sortedYs = Array.from(byY.keys()).sort((a, b) => b - a);
+    for (const y of sortedYs) {
+      const line = byY
+        .get(y)!
+        .sort((a, b) => a.x - b.x)
+        .map((i) => i.str.trim())
+        .join(" ");
+      if (line.trim()) fullLines.push(line.trim());
+    }
+  }
+
+  const items: IbprItem[] = [];
+  // Match lines starting with KAI Risk ID (e.g. R-DIV-OP-THN-001 or IBPR-...)
+  const idRegex = /\b(R-[A-Z0-9-]+|IBPR-[A-Z0-9-]+)\b/i;
+
+  let current: { id: string; chunks: string[] } | null = null;
+  for (const line of fullLines) {
+    const m = line.match(idRegex);
+    if (m) {
+      if (current) {
+        items.push(buildItemFromPdfBlock(current.id, current.chunks.join(" "), defaultAsset, file.name, username));
+      }
+      current = { id: m[1].toUpperCase(), chunks: [line.replace(m[1], "").trim()] };
+    } else if (current) {
+      current.chunks.push(line);
+    }
+  }
+  if (current) {
+    items.push(buildItemFromPdfBlock(current.id, current.chunks.join(" "), defaultAsset, file.name, username));
+  }
+
+  // Fallback: if no R-... ID found, create items from substantial lines mentioning Potensi / Risiko / Bahaya
+  if (items.length === 0) {
+    const candidates = fullLines.filter(
+      (l) => l.length > 30 && /potensi|bahaya|risiko|anjlok|tertemper|wesel|sinyal|jpl/i.test(l)
+    );
+    candidates.slice(0, 25).forEach((l, idx) => {
+      items.push(
+        buildItemFromPdfBlock(
+          `IBPR-PDF-${Date.now()}-${idx + 1}`,
+          l,
+          defaultAsset,
+          file.name,
+          username
+        )
+      );
+    });
+  }
+
+  return items;
+}
+
+function buildItemFromPdfBlock(
+  id: string,
+  text: string,
+  asset: AnyAsset,
+  fileName: string,
+  username?: string
+): IbprItem {
+  const cleaned = text.replace(/\s+/g, " ").trim();
+  // Try extracting L x S = Score pattern (e.g. "4 × 4 = 16" or "3 x 4 12")
+  const scoreMatch = cleaned.match(/\b([1-5])\s*[x×]\s*([1-5])(?:\s*=\s*(\d+))?/i);
+  const likelihood = scoreMatch ? Number(scoreMatch[1]) : 3;
+  const severity = scoreMatch ? Number(scoreMatch[2]) : 3;
+  const riskScore = likelihood * severity;
+
+  return {
+    id,
+    assetId: asset.id,
+    assetName: asset.name,
+    assetType: asset.type,
+    lokasi: asset.name,
+    daop: asset.daop,
+    kategori: "Import PDF (UA/UC)",
+    bahaya: cleaned.slice(0, 320),
+    potensiRisiko: "Sesuai dokumen PDF IBPR",
+    dampak: "Sesuai dokumen PDF IBPR",
+    pengendalianExisting: "-",
+    likelihood,
+    severity,
+    riskScore,
+    tingkatRisiko: classifyIbprScore(riskScore),
+    rencanaMitigasi: "-",
+    pic: "-",
+    deadline: "2026-12-31",
+    status: "Open",
+    source: fileName,
+    updatedBy: username,
+    updatedAt: new Date().toISOString().slice(0, 10),
+  };
+}
+
+/**
+ * Export & Download Template persis format KAI `11. IBPR TARAHAN NOVEMBER 2026.xlsx` (sheet `DAFTAR RISIKO`)
+ */
+export function exportIbprKaiTemplateExcel(
+  items: IbprItem[],
+  filename = "Export_IBPR_Format_KAI.xlsx",
+  unitLabel = "OPERASIONAL",
+  wilayahLabel = "DIVISI REGIONAL / DAOP",
+  uptLabel = "STASIUN / JPL"
+) {
+  const aoa: (string | number | null)[][] = [
+    [],
+    ["", "", "IDENTIFIKASI BAHAYA, PENILAIAN, DAN PENGENDALIAN RISIKO", ...Array(12).fill(""), "NO. KODE DOKUMEN", "", ": F01/P02"],
+    ["", ...Array(14).fill(""), "LEVEL DOKUMEN", "", ": 04"],
+    ["", ...Array(14).fill(""), "REVISI KE", "", ": 02"],
+    ["", ...Array(14).fill(""), "TGL MULAI BERLAKU", "", ": 24 Juni 2022"],
+    ["", "WILAYAH", `: ${wilayahLabel}`, "", "Dibuat oleh", `: ${uptLabel}`],
+    ["", "UNIT", `: ${unitLabel}`, "", "Diperiksa oleh", ": QC OP / JJ"],
+    ["", "UPT", `: ${uptLabel}`, "", "Disetujui oleh", ": MANOP / MANJJ"],
+    ["", "SUB UNIT", ": -", "", "Tanggal", `: ${new Date().toLocaleDateString("id-ID")}`],
+    [],
+    [
+      "",
+      "A. IDENTIFIKASI BAHAYA",
+      "",
+      "B. KONTROL YANG ADA",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "C. PENILAIAN RISIKO",
+      "",
+      "",
+      "",
+      "D. RENCANA TINDAK LANJUT",
+      "",
+      "",
+      "",
+      "E. PENILAIAN RISIKO SETELAH TINDAK LANJUT",
+      "",
+      "",
+    ],
+    [
+      "",
+      "(1)\nID",
+      "(2)\nBAHAYA\n( UA / UC )",
+      "(1)\nPENJELASAN KONTROL",
+      "(2)",
+      "(3)\nEFEKTIVITAS",
+      "",
+      "",
+      "(4)",
+      "(1)\nPENJELASAN RISIKO",
+      "(2)",
+      "(3)",
+      "(4)",
+      "(1)\nPENJELASAN RENCANA TINDAK LANJUT",
+      "(2)",
+      "(3)",
+      "(4)",
+      "(1)",
+      "(2)",
+      "(3)",
+    ],
+    [
+      "",
+      "",
+      "",
+      "",
+      "REFERENSI",
+      "T",
+      "S",
+      "R",
+      "POSISI PENANGGUNG JAWAB",
+      "",
+      "PROBABILITAS",
+      "DAMPAK",
+      "NILAI RISIKO\n(C2xC3)",
+      "",
+      "REFERENSI",
+      "POSISI PENANGGUNG JAWAB",
+      "TARGET",
+      "PROBABILITAS",
+      "DAMPAK",
+      "NILAI RISIKO\n(E1xE2)",
+    ],
   ];
-  const ws = XLSX.utils.json_to_sheet(sample);
+
+  const sourceRows =
+    items.length > 0
+      ? items
+      : [
+          {
+            id: "R-DIV-OP-001",
+            assetId: "ST-THN-150",
+            assetType: "stasiun" as const,
+            lokasi: uptLabel,
+            daop: wilayahLabel,
+            bahaya: "Contoh bahaya UA / UC di lokasi kerja",
+            potensiRisiko: "Tabrakan antar KA / KA Anjlok",
+            dampak: "Kerusakan sarana & prasarana",
+            pengendalianExisting: "SOP & pengawasan langsung",
+            likelihood: 3,
+            severity: 4,
+            riskScore: 12,
+            tingkatRisiko: "Tinggi" as const,
+            rencanaMitigasi: "Perbaikan fasilitas & pembinaan petugas",
+            pic: "Kadivre / KS",
+            deadline: "31 Des 2026",
+            status: "Open" as const,
+          },
+        ];
+
+  sourceRows.forEach((item) => {
+    const afterProb = Math.max(1, item.likelihood - 1);
+    const afterSev = item.severity;
+    aoa.push([
+      "",
+      item.id,
+      item.bahaya,
+      item.pengendalianExisting,
+      "-",
+      "",
+      "",
+      "V",
+      item.pic,
+      item.potensiRisiko,
+      item.likelihood,
+      item.severity,
+      item.riskScore,
+      item.rencanaMitigasi,
+      "-",
+      item.pic,
+      item.deadline,
+      afterProb,
+      afterSev,
+      afterProb * afterSev,
+    ]);
+  });
+
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws["!merges"] = [
+    { s: { r: 10, c: 1 }, e: { r: 10, c: 2 } },
+    { s: { r: 10, c: 3 }, e: { r: 10, c: 8 } },
+    { s: { r: 10, c: 9 }, e: { r: 10, c: 12 } },
+    { s: { r: 10, c: 13 }, e: { r: 10, c: 16 } },
+    { s: { r: 10, c: 17 }, e: { r: 10, c: 19 } },
+  ];
+
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, "Template_IBPR");
-  XLSX.writeFile(wb, "Template_Input_IBPR.xlsx");
+  XLSX.utils.book_append_sheet(wb, ws, "DAFTAR RISIKO");
+  XLSX.writeFile(wb, filename);
+}
+
+export function downloadIbprTemplateExcel(
+  defaultAssetId = "ST-THN-150",
+  defaultLokasi = "Stasiun TARAHAN"
+) {
+  exportIbprKaiTemplateExcel([], "Template_IBPR_Format_KAI.xlsx", "OPERASIONAL", defaultAssetId, defaultLokasi);
 }
 
 function escapeHtml(str: string) {

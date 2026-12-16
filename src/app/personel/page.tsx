@@ -48,6 +48,7 @@ export default function PersonelPage() {
   const [search, setSearch] = useState("");
   const [daopFilter, setDaopFilter] = useState("ALL");
   const [jabatanFilter, setJabatanFilter] = useState("ALL");
+  const [teamFilter, setTeamFilter] = useState<"ALL" | "Operasi" | "JJ">("ALL");
   const [mutasiFilter, setMutasiFilter] = useState("ALL");
   const [page, setPage] = useState(1);
   const PAGE_SIZE = 50;
@@ -55,7 +56,8 @@ export default function PersonelPage() {
   // Form Kebutuhan SDM
   const [showNeedForm, setShowNeedForm] = useState(false);
   const [needAssetId, setNeedAssetId] = useState("ST-THN-150");
-  const [needJabatan, setNeedJabatan] = useState<PersonnelJabatan>("PJL");
+  const [needJabatan, setNeedJabatan] = useState<PersonnelJabatan>("Petugas Langsir");
+  const [needTeam, setNeedTeam] = useState<"Operasi" | "JJ">("Operasi");
   const [tempatDilayani, setTempatDilayani] = useState(1);
   const [shiftPerHari, setShiftPerHari] = useState(3);
   const [orangPerShift, setOrangPerShift] = useState(1);
@@ -101,17 +103,40 @@ export default function PersonelPage() {
     [tempatDilayani, shiftPerHari, orangPerShift, koefisien, indeks, organik, nonOrganik]
   );
 
+  const getNeedTeam = (n: PersonnelNeed): "Operasi" | "JJ" => {
+    if (n.team === "Operasi" || n.team === "JJ") return n.team;
+    if (n.jabatan === "PJL" && n.assetType === "jpl") return "JJ";
+    return "Operasi";
+  };
+
+  const teamSummary = useMemo(() => {
+    const sum = {
+      Operasi: { ditetapkan: 0, eksisting: 0, kurang: 0, count: 0 },
+      JJ: { ditetapkan: 0, eksisting: 0, kurang: 0, count: 0 },
+    };
+    personnelNeeds.forEach((n) => {
+      const t = n.team || (n.jabatan === "PJL" && n.assetType === "jpl" ? "JJ" : "Operasi");
+      sum[t].count += 1;
+      sum[t].ditetapkan += n.kebutuhanDitetapkan;
+      sum[t].eksisting += n.jumlahEksisting;
+      if (n.selisih < 0) sum[t].kurang += Math.abs(n.selisih);
+    });
+    return sum;
+  }, [personnelNeeds]);
+
   const filteredNeeds = useMemo(() => {
     const q = search.trim().toLowerCase();
     return personnelNeeds
       .filter((n) => {
         if (daopFilter !== "ALL" && n.daop !== daopFilter) return false;
         if (jabatanFilter !== "ALL" && n.jabatan !== jabatanFilter) return false;
+        const t = n.team || (n.jabatan === "PJL" && n.assetType === "jpl" ? "JJ" : "Operasi");
+        if (teamFilter !== "ALL" && t !== teamFilter) return false;
         if (q && !`${n.assetName} ${n.daop} ${n.jabatan}`.toLowerCase().includes(q)) return false;
         return true;
       })
       .sort((a, b) => a.selisih - b.selisih);
-  }, [personnelNeeds, daopFilter, jabatanFilter, search]);
+  }, [personnelNeeds, daopFilter, jabatanFilter, teamFilter, search]);
 
   const filteredRoster = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -121,7 +146,7 @@ export default function PersonelPage() {
       if (mutasiFilter !== "ALL" && p.mutasiStatus !== mutasiFilter) return false;
       if (
         q &&
-        !`${p.nama} ${p.nipp} ${p.lokasi} ${p.posisiAsli || ""} ${p.jabatan} ${p.personnelArea || ""} ${p.mutasiKeterangan || ""}`
+        !`${p.nama} ${p.nipp} ${p.lokasi} ${p.kedudukan || ""} ${p.posisiAsli || ""} ${p.jabatan} ${p.personnelArea || ""} ${p.mutasiKeterangan || ""}`
           .toLowerCase()
           .includes(q)
       ) {
@@ -160,6 +185,7 @@ export default function PersonelPage() {
       assetType: asset.type,
       daop: asset.daop,
       jabatan: needJabatan,
+      team: needTeam,
       tempatDilayani,
       shiftPerHari,
       orangPerShift,
@@ -359,6 +385,17 @@ export default function PersonelPage() {
             <option value="PPKA">PPKA</option>
             <option value="Petugas Langsir">Petugas Langsir</option>
           </select>
+          {tab === "kebutuhan" && (
+            <select
+              value={teamFilter}
+              onChange={(e) => setTeamFilter(e.target.value as "ALL" | "Operasi" | "JJ")}
+              className="rounded-xl border border-blue-200 bg-blue-50/70 px-3 py-2 text-xs font-semibold text-blue-900"
+            >
+              <option value="ALL">Semua Tim (Operasi &amp; JJ)</option>
+              <option value="Operasi">Tim Operasi ({teamSummary.Operasi.count})</option>
+              <option value="JJ">Tim JJ ({teamSummary.JJ.count})</option>
+            </select>
+          )}
           {tab === "roster" && (
             <select
               value={mutasiFilter}
@@ -480,6 +517,9 @@ export default function PersonelPage() {
                       </div>
                       <div className="text-[11px] text-slate-600">
                         {person.personnelArea || person.wilayah}
+                        {person.kedudukan && person.kedudukan !== "-"
+                          ? ` · Kedudukan: ${person.kedudukan}`
+                          : ""}
                       </div>
                       {person.assetId && (
                         <Link
@@ -793,6 +833,59 @@ export default function PersonelPage() {
       {/* TAB 3: MODEL KEBUTUHAN SDM */}
       {tab === "kebutuhan" && (
         <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="rounded-2xl border border-blue-200 bg-blue-50/60 p-4">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-blue-900">
+                  Rekap Kebutuhan SDM — Tim Operasi (PPKA, Langsir, PJL OP)
+                </span>
+                <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-bold text-blue-800">
+                  {teamSummary.Operasi.count} formasi
+                </span>
+              </div>
+              <div className="mt-2 flex items-baseline gap-4">
+                <div>
+                  <p className="text-[10px] text-slate-500">Kekurangan</p>
+                  <p className="text-2xl font-bold text-red-600">
+                    {teamSummary.Operasi.kurang}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] text-slate-500">Ditetapkan / Eksisting</p>
+                  <p className="text-sm font-bold text-slate-900">
+                    {teamSummary.Operasi.ditetapkan} / {teamSummary.Operasi.eksisting}
+                  </p>
+                </div>
+              </div>
+            </div>
+            <div className="rounded-2xl border border-amber-200 bg-amber-50/60 p-4">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-amber-900">
+                  Rekap Kebutuhan SDM — Tim JJ (PJL Dijaga JJ)
+                </span>
+                <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                  {teamSummary.JJ.count} formasi
+                </span>
+              </div>
+              <div className="mt-2 flex items-baseline gap-4">
+                <div>
+                  <p className="text-[10px] text-slate-500">Kekurangan</p>
+                  <p className="text-2xl font-bold text-red-600">{teamSummary.JJ.kurang}</p>
+                </div>
+                <div>
+                  <p className="text-[10px] text-slate-500">Ditetapkan / Eksisting</p>
+                  <p className="text-sm font-bold text-slate-900">
+                    {teamSummary.JJ.ditetapkan} / {teamSummary.JJ.eksisting}
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-[11px] text-slate-600">
+            Catatan: Formasi <b>PJL &amp; PPKA</b> dihitung otomatis berdasarkan formula pada aset yang memiliki personel bertugas (aset kosong/JPL tanpa personel diabaikan). Untuk <b>Petugas Langsir</b>, silakan input manual per stasiun melalui tombol <b>Input Kebutuhan SDM</b> di atas.
+          </div>
+
           {showNeedForm && (
             <form
               onSubmit={handleSaveNeed}
@@ -823,6 +916,7 @@ export default function PersonelPage() {
                     onChange={(e) => {
                       const j = e.target.value as PersonnelJabatan;
                       setNeedJabatan(j);
+                      setNeedTeam(j === "PJL" ? "JJ" : "Operasi");
                       const p = DEFAULT_SDM_PARAMS[j] || DEFAULT_SDM_PARAMS.PJL;
                       setShiftPerHari(p.shiftPerHari);
                       setOrangPerShift(p.orangPerShift);
@@ -831,9 +925,20 @@ export default function PersonelPage() {
                     }}
                     className="mt-1 w-full rounded-xl border border-slate-300 p-2"
                   >
-                    <option value="PJL">PJL</option>
+                    <option value="Petugas Langsir">Petugas Langsir (Manual Stasiun)</option>
                     <option value="PPKA">PPKA</option>
-                    <option value="Petugas Langsir">Petugas Langsir</option>
+                    <option value="PJL">PJL</option>
+                  </select>
+                </label>
+                <label>
+                  <span className="font-semibold text-slate-700">Tim Pembina</span>
+                  <select
+                    value={needTeam}
+                    onChange={(e) => setNeedTeam(e.target.value as "Operasi" | "JJ")}
+                    className="mt-1 w-full rounded-xl border border-slate-300 p-2"
+                  >
+                    <option value="Operasi">Tim Operasi</option>
+                    <option value="JJ">Tim JJ</option>
                   </select>
                 </label>
                 <label>
@@ -925,6 +1030,7 @@ export default function PersonelPage() {
                 <tr>
                   <th className="px-3 py-2.5">Aset / Lokasi</th>
                   <th className="px-3 py-2.5">Wilayah</th>
+                  <th className="px-3 py-2.5">Tim</th>
                   <th className="px-3 py-2.5">Jabatan</th>
                   <th className="px-3 py-2.5 text-right">Shift</th>
                   <th className="px-3 py-2.5 text-right">Hitungan</th>
@@ -939,6 +1045,17 @@ export default function PersonelPage() {
                   <tr key={n.id} className="hover:bg-slate-50">
                     <td className="px-3 py-2.5 font-semibold text-slate-900">{n.assetName}</td>
                     <td className="px-3 py-2.5 text-slate-600">{n.daop}</td>
+                    <td className="px-3 py-2.5">
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                          getNeedTeam(n) === "Operasi"
+                            ? "bg-blue-100 text-blue-800"
+                            : "bg-amber-100 text-amber-800"
+                        }`}
+                      >
+                        {getNeedTeam(n)}
+                      </span>
+                    </td>
                     <td className="px-3 py-2.5">{n.jabatan}</td>
                     <td className="px-3 py-2.5 text-right font-mono">{n.shiftPerHari}</td>
                     <td className="px-3 py-2.5 text-right font-mono">{n.kebutuhanHitungan}</td>

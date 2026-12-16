@@ -119,6 +119,7 @@ export interface PersonnelNeed {
   assetType: AssetType;
   daop: string;
   jabatan: PersonnelJabatan;
+  team?: "Operasi" | "JJ";
   tempatDilayani: number;
   shiftPerHari: number;
   orangPerShift: number;
@@ -206,6 +207,9 @@ export interface PersonnelRecord {
   statusAktif: "Aktif" | "Cuti" | "Diklat" | "Non Aktif";
   mutasiStatus?: "Mutasi/Rotasi" | "Baru" | "Tetap";
   mutasiKeterangan?: string;
+  prevPosisi?: string;
+  prevArea?: string;
+  prevKedudukan?: string;
   mandatoryCount?: number;
   nonMandatoryCount?: number;
   recentTrainings?: TrainingHistoryItem[];

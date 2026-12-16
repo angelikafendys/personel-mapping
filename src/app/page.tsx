@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   AlertTriangle,
   ArrowRight,
+  ArrowRightLeft,
   Award,
   Building2,
   CalendarClock,
@@ -43,6 +44,7 @@ export default function DashboardPage() {
     ibprItems,
     personnelNeeds,
     personnelRoster,
+    sdmMeta,
     temuanStasiun,
     deletePersonnel,
     getAssetRisk,
@@ -51,6 +53,7 @@ export default function DashboardPage() {
   const [selectedDaop, setSelectedDaop] = useState<string>("ALL");
   const [jabatanFilter, setJabatanFilter] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState<string>("");
+  const [mutasiSearch, setMutasiSearch] = useState<string>("");
 
   // Kelola Manajemen Personel state
   const [mgmtTab, setMgmtTab] = useState<"daftar" | "kebutuhan">("daftar");
@@ -180,6 +183,46 @@ export default function DashboardPage() {
     () => filteredNeeds.reduce((s, n) => s + (n.selisih < 0 ? Math.abs(n.selisih) : 0), 0),
     [filteredNeeds]
   );
+
+  const teamSdmSummary = useMemo(() => {
+    const sum = {
+      Operasi: { ditetapkan: 0, eksisting: 0, kurang: 0, count: 0 },
+      JJ: { ditetapkan: 0, eksisting: 0, kurang: 0, count: 0 },
+    };
+    filteredNeeds.forEach((n) => {
+      const t = n.team || (n.jabatan === "PJL" && n.assetType === "jpl" ? "JJ" : "Operasi");
+      sum[t].count += 1;
+      sum[t].ditetapkan += n.kebutuhanDitetapkan || 0;
+      sum[t].eksisting += n.jumlahEksisting || 0;
+      if (n.selisih < 0) sum[t].kurang += Math.abs(n.selisih);
+    });
+    return sum;
+  }, [filteredNeeds]);
+
+  const mutasiRecap = useMemo(() => {
+    const scoped =
+      selectedDaop === "ALL"
+        ? personnelRoster
+        : personnelRoster.filter((p) => p.wilayah === selectedDaop);
+    const mutasiList = scoped.filter((p) => p.mutasiStatus === "Mutasi/Rotasi");
+    const baruList = scoped.filter((p) => p.mutasiStatus === "Baru");
+    const tetapCount = scoped.filter((p) => !p.mutasiStatus || p.mutasiStatus === "Tetap").length;
+    const q = mutasiSearch.trim().toLowerCase();
+    const preview = [...mutasiList, ...baruList].filter((p) => {
+      if (!q) return true;
+      return `${p.nama} ${p.nipp} ${p.kedudukan || ""} ${p.prevKedudukan || ""} ${p.posisiAsli || ""} ${p.prevPosisi || ""} ${p.mutasiKeterangan || ""}`
+        .toLowerCase()
+        .includes(q);
+    });
+    return {
+      mutasi: mutasiList.length,
+      baru: baruList.length,
+      tetap: tetapCount,
+      keluar: sdmMeta.keluarCount,
+      preview: preview.slice(0, 15),
+      totalMatched: preview.length,
+    };
+  }, [personnelRoster, selectedDaop, mutasiSearch, sdmMeta.keluarCount]);
 
   const assetMap = useMemo(() => {
     const m = new Map<string, (typeof stasiunList)[0] | (typeof jplList)[0] | (typeof rumahList)[0]>();
@@ -372,12 +415,123 @@ export default function DashboardPage() {
             </p>
           </div>
           <div className="rounded-xl border border-red-200 bg-red-50/70 p-3.5">
-            <span className="text-[11px] font-semibold text-red-800">Total Kekurangan Formasi</span>
+            <span className="text-[11px] font-semibold text-red-800">
+              Kekurangan SDM (Operasi vs JJ)
+            </span>
             <p className="mt-1 text-2xl font-bold text-red-900">-{totalKekurangan} org</p>
             <p className="mt-0.5 text-[11px] text-red-700">
-              Acuan Model Kebutuhan SDM
+              Tim Operasi: <b>-{teamSdmSummary.Operasi.kurang}</b> &middot; Tim JJ:{" "}
+              <b>-{teamSdmSummary.JJ.kurang}</b>
             </p>
           </div>
+        </div>
+      </div>
+
+      {/* Rekap Personel Rotasi & Mutasi (Okt -> Nov 2026) */}
+      <div className="rounded-2xl border border-amber-200 bg-white p-5 shadow-sm">
+        <div className="flex flex-col justify-between gap-3 border-b border-slate-100 pb-3 sm:flex-row sm:items-center">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-100 text-amber-800">
+              <ArrowRightLeft className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-slate-900">
+                Rekap Personel Rotasi &amp; Mutasi (Okt &rarr; Nov 2026)
+              </h2>
+              <p className="text-xs text-slate-500">
+                Perbandingan posisi, area kerja, dan kedudukan antara data Oktober dan November 2026.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-900">
+              Mutasi/Rotasi: {mutasiRecap.mutasi.toLocaleString("id-ID")}
+            </span>
+            <span className="rounded-full bg-blue-100 px-3 py-1 text-xs font-bold text-blue-800">
+              Baru: {mutasiRecap.baru.toLocaleString("id-ID")}
+            </span>
+            <span className="rounded-full bg-rose-100 px-3 py-1 text-xs font-bold text-rose-800">
+              Keluar/Pindah: {mutasiRecap.keluar.toLocaleString("id-ID")}
+            </span>
+            <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700">
+              Tetap: {mutasiRecap.tetap.toLocaleString("id-ID")}
+            </span>
+          </div>
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="relative w-full max-w-sm">
+            <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+            <input
+              value={mutasiSearch}
+              onChange={(e) => setMutasiSearch(e.target.value)}
+              placeholder="Cari nama, NIPP, atau kedudukan mutasi..."
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-3 text-xs focus:border-amber-500 focus:bg-white focus:outline-none"
+            />
+          </div>
+          <Link href="/personel" className="text-xs font-bold text-blue-600 hover:underline">
+            Lihat Semua di Personel &amp; SDM ({mutasiRecap.totalMatched.toLocaleString("id-ID")}) &rarr;
+          </Link>
+        </div>
+
+        <div className="mt-3 overflow-x-auto rounded-xl border border-slate-200">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-slate-50 text-[11px] uppercase text-slate-500">
+              <tr>
+                <th className="px-3 py-2">NIPP / Nama</th>
+                <th className="px-3 py-2">Dari (Okt 2026)</th>
+                <th className="px-3 py-2">Ke (Nov 2026)</th>
+                <th className="px-3 py-2">Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {mutasiRecap.preview.length === 0 ? (
+                <tr>
+                  <td colSpan={4} className="px-3 py-4 text-center text-slate-500">
+                    Tidak ada data rotasi/mutasi yang cocok dengan filter ini.
+                  </td>
+                </tr>
+              ) : (
+                mutasiRecap.preview.map((p) => (
+                  <tr key={p.id} className="hover:bg-slate-50">
+                    <td className="px-3 py-2 whitespace-nowrap">
+                      <div className="font-bold text-slate-900">{p.nama}</div>
+                      <div className="font-mono text-[10px] text-slate-500">NIPP: {p.nipp}</div>
+                    </td>
+                    <td className="px-3 py-2 text-[11px] text-slate-600">
+                      {p.mutasiStatus === "Baru" ? (
+                        <span className="italic text-slate-400">Belum terdaftar di Okt</span>
+                      ) : (
+                        <>
+                          <div className="font-medium text-slate-700">{p.prevPosisi || "-"}</div>
+                          <div className="text-[10px] text-slate-500">
+                            Kedudukan: {p.prevKedudukan || p.prevArea || "-"}
+                          </div>
+                        </>
+                      )}
+                    </td>
+                    <td className="px-3 py-2 text-[11px] text-slate-800">
+                      <div className="font-semibold">{p.posisiAsli || p.jabatan}</div>
+                      <div className="text-[10px] text-blue-700">
+                        Kedudukan: {p.kedudukan || p.personnelArea || "-"}
+                      </div>
+                    </td>
+                    <td className="px-3 py-2 whitespace-nowrap">
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                          p.mutasiStatus === "Mutasi/Rotasi"
+                            ? "bg-amber-100 text-amber-900"
+                            : "bg-blue-100 text-blue-800"
+                        }`}
+                      >
+                        {p.mutasiStatus}
+                      </span>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
         </div>
       </div>
 

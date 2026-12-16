@@ -6,12 +6,14 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   Building2,
   ClipboardCheck,
+  ExternalLink,
   FileSpreadsheet,
   Layers,
   LayoutDashboard,
   LogOut,
   Map as MapIcon,
   Menu,
+  RefreshCw,
   ShieldAlert,
   Train,
   Users,
@@ -35,7 +37,7 @@ const NAV_ITEMS = [
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, syncStatus } = useAppData();
+  const { user, syncStatus, sheetsEditUrl, pullFromSheets } = useAppData();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [sheetsModalOpen, setSheetsModalOpen] = useState(false);
 
@@ -156,6 +158,35 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
           <div className="flex items-center gap-2">
             <NotificationCenter />
+            <button
+              onClick={() => {
+                if (sheetsEditUrl) {
+                  window.open(sheetsEditUrl, "_blank", "noopener,noreferrer");
+                } else {
+                  setSheetsModalOpen(true);
+                }
+              }}
+              className="flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100"
+              title={
+                sheetsEditUrl
+                  ? "Buka Google Spreadsheet untuk Edit Data Langsung"
+                  : "Atur URL Google Spreadsheet untuk Edit Langsung"
+              }
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Edit di Spreadsheet</span>
+            </button>
+            <button
+              onClick={() => pullFromSheets()}
+              disabled={syncStatus === "syncing"}
+              className="flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              title="Tarik update terbaru dari Google Sheets"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${syncStatus === "syncing" ? "animate-spin text-emerald-600" : ""}`}
+              />
+              <span className="hidden md:inline">Sync</span>
+            </button>
             <button
               onClick={() => setSheetsModalOpen(true)}
               className="flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"

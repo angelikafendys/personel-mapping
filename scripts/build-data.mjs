@@ -371,6 +371,7 @@ for (const r of octRows) {
   octByNipp.set(nipp, {
     posisi: String(r.POSISI || "").trim(),
     area: String(r["PERSONNEL AREA"] || "").trim(),
+    kedudukan: String(r.KEDUDUKAN || "").trim(),
     korsa: String(r["KORSA TEXT"] || r["ABBR. KORSA"] || "").trim(),
     abbrOrg: String(r["ABBR. ORG"] || "").trim(),
   });
@@ -450,35 +451,67 @@ function mapPosisiToJabatan(posisi) {
   return String(posisi || "Operasional").trim().slice(0, 32);
 }
 
+function findJplMatch(rawText, daopHint = "") {
+  if (!rawText) return null;
+  const u = String(rawText).toUpperCase().trim();
+  const numMatch = u.match(/JPL\s*(?:NO\.?\s*)?(\d+[A-Z]?)/);
+  if (numMatch) {
+    const num = numMatch[1];
+    const found =
+      jplList.find(
+        (j) =>
+          (!daopHint || j.daop === daopHint) &&
+          j.noJpl.toUpperCase().replace(/^JPL\s*/, "").trim() === num
+      ) ||
+      jplList.find((j) => j.noJpl.toUpperCase().replace(/^JPL\s*/, "").trim() === num);
+    if (found) return found;
+  }
+  return null;
+}
+
 const personelRoster = [];
+const novNipps = new Set();
 let mutasiCount = 0;
 
 for (const r of novRows) {
   const nipp = String(r.NIPP || "").trim();
   const nama = String(r.NAMA || "").trim();
   if (!nipp || !nama) continue;
+  novNipps.add(nipp);
 
   const posisi = String(r.POSISI || "").trim();
   const personnelArea = String(r["PERSONNEL AREA"] || "").trim();
+  const rawKedudukan = String(r.KEDUDUKAN || "").trim();
   const korsaText = String(r["KORSA TEXT"] || r["ABBR. KORSA"] || "").trim();
   const abbrOrg = String(r["ABBR. ORG"] || "").trim();
   const daop = normalizeDaop(personnelArea);
 
-  // Match station from posisi or korsaText
-  const matchedSt = findStationMatch(posisi, daop) || findStationMatch(korsaText, daop);
-  const lokasi = matchedSt ? matchedSt.name : personnelArea || korsaText || "-";
-  const assetId = matchedSt ? matchedSt.id : "";
+  // Match asset via KEDUDUKAN first, then fallback to POSISI / KORSA TEXT
+  const matchedAsset =
+    findJplMatch(rawKedudukan, daop) ||
+    findStationMatch(rawKedudukan, daop) ||
+    findStationMatch(rawKedudukan) ||
+    findStationMatch(posisi, daop) ||
+    findStationMatch(korsaText, daop);
+  const lokasi = matchedAsset ? matchedAsset.name : rawKedudukan || personnelArea || korsaText || "-";
+  const assetId = matchedAsset ? matchedAsset.id : "";
 
   const oct = octByNipp.get(nipp);
   let mutasiStatus = "Tetap";
-  let mutasiKeterangan = "Tidak ada perubahan posisi/area sejak Okt 2026";
+  let mutasiKeterangan = "Tidak ada perubahan posisi/kedudukan/area sejak Okt 2026";
   if (!oct) {
     mutasiStatus = "Baru";
     mutasiKeterangan = "Pekerja baru terdaftar pada periode Nov 2026";
-  } else if (oct.posisi !== posisi || oct.area !== personnelArea) {
+  } else if (
+    oct.posisi !== posisi ||
+    oct.area !== personnelArea ||
+    (rawKedudukan && oct.kedudukan && oct.kedudukan !== rawKedudukan)
+  ) {
     mutasiStatus = "Mutasi/Rotasi";
     mutasiCount++;
-    mutasiKeterangan = `Okt 2026: ${oct.posisi || "-"} (${oct.area || "-"}) -> Nov 2026: ${posisi || "-"} (${personnelArea || "-"})`;
+    const fromLabel = `${oct.posisi || "-"} | Kedudukan: ${oct.kedudukan || "-"} (${oct.area || "-"})`;
+    const toLabel = `${posisi || "-"} | Kedudukan: ${rawKedudukan || "-"} (${personnelArea || "-"})`;
+    mutasiKeterangan = `Okt 2026: ${fromLabel} -> Nov 2026: ${toLabel}`;
   }
 
   const tr = trainByNipp.get(nipp);
@@ -514,7 +547,7 @@ for (const r of novRows) {
     alamat: String(r.ALAMAT || "").trim(),
     assetId,
     lokasi,
-    kedudukan: personnelArea,
+    kedudukan: rawKedudukan || personnelArea || "-",
     wilayah: daop,
     statusKepegawaian,
     noSertifikat: tr?.latestCertNo || "-",
@@ -523,118 +556,120 @@ for (const r of novRows) {
     statusAktif: "Aktif",
     mutasiStatus,
     mutasiKeterangan,
+    prevPosisi: oct?.posisi || "",
+    prevArea: oct?.area || "",
+    prevKedudukan: oct?.kedudukan || "",
     mandatoryCount: tr?.mandatoryCount || 0,
     nonMandatoryCount: tr?.nonMandatoryCount || 0,
     recentTrainings: tr?.recentTrainings || [],
   });
 }
 
-// =========================================================================
-// 6. KEBUTUHAN SDM (Backoffice reference model from Model kebutuhan personel SDM.xlsx)
-// =========================================================================
-const kebutuhanList = [];
-kebutuhanList.push({
-  id: `SDM-${tarahanStation.id}-PPKA`,
-  assetId: tarahanStation.id,
-  assetName: tarahanStation.name,
-  assetType: "stasiun",
-  daop: tarahanStation.daop,
-  jabatan: "PPKA",
-  tempatDilayani: 1,
-  shiftPerHari: 4,
-  orangPerShift: 1,
-  koefisien: 1.228956,
-  indeks: 1.041667,
-  kebutuhanHitungan: 5.12,
-  kebutuhanDitetapkan: 5,
-  organik: 4,
-  nonOrganik: 0,
-  jumlahEksisting: 4,
-  selisih: -1,
-  updatedAt: "2026-12-01",
-});
-kebutuhanList.push({
-  id: `SDM-${tarahanStation.id}-LANGSIR`,
-  assetId: tarahanStation.id,
-  assetName: tarahanStation.name,
-  assetType: "stasiun",
-  daop: tarahanStation.daop,
-  jabatan: "Petugas Langsir",
-  tempatDilayani: 1,
-  shiftPerHari: 3,
-  orangPerShift: 2,
-  koefisien: 1.212625,
-  indeks: 1.04,
-  kebutuhanHitungan: 7.57,
-  kebutuhanDitetapkan: 8,
-  organik: 5,
-  nonOrganik: 1,
-  jumlahEksisting: 6,
-  selisih: -2,
-  updatedAt: "2026-12-01",
-});
-
-const activeStations = stasiunList.filter(
-  (s) => s.status.toLowerCase().includes("aktif") && s.id !== tarahanStation.id
-);
-for (let i = 0; i < Math.min(40, activeStations.length); i++) {
-  const st = activeStations[i];
-  const target = st.kelas.includes("I") || st.kelas.includes("A") ? 5 : 4;
-  const existing = st.jmlPpkaExisting > 0 ? st.jmlPpkaExisting : i % 4 === 0 ? target - 1 : target;
-  kebutuhanList.push({
-    id: `SDM-${st.id}-PPKA`,
-    assetId: st.id,
-    assetName: st.name,
-    assetType: "stasiun",
-    daop: st.daop,
-    jabatan: "PPKA",
-    tempatDilayani: 1,
-    shiftPerHari: target === 5 ? 4 : 3,
-    orangPerShift: 1,
-    koefisien: 1.228956,
-    indeks: 1.041667,
-    kebutuhanHitungan: target === 5 ? 5.12 : 3.84,
-    kebutuhanDitetapkan: target,
-    organik: existing,
-    nonOrganik: 0,
-    jumlahEksisting: existing,
-    selisih: existing - target,
-    updatedAt: "2026-12-01",
-  });
+let keluarCount = 0;
+for (const [nipp] of octByNipp) {
+  if (!novNipps.has(nipp)) keluarCount++;
 }
 
-const guardedJpls = jplList.filter((j) => !j.guardStatus.toLowerCase().includes("tidak dijaga"));
-for (let i = 0; i < Math.min(80, guardedJpls.length); i++) {
-  const jpl = guardedJpls[i];
-  const existing = i % 5 === 0 ? 3 : 4;
-  kebutuhanList.push({
-    id: `SDM-${jpl.id}-PJL`,
-    assetId: jpl.id,
-    assetName: jpl.name,
-    assetType: "jpl",
-    daop: jpl.daop,
-    jabatan: "PJL",
-    tempatDilayani: 1,
-    shiftPerHari: 3,
-    orangPerShift: 1,
-    koefisien: 1.212625,
-    indeks: 1.04,
-    kebutuhanHitungan: 3.78,
-    kebutuhanDitetapkan: 4,
-    organik: existing >= 4 ? 2 : 1,
-    nonOrganik: existing >= 4 ? 2 : 2,
-    jumlahEksisting: existing,
-    selisih: existing - 4,
-    updatedAt: "2026-12-01",
-  });
+// =========================================================================
+// 6. KEBUTUHAN SDM (Formula PJL & PPKA hanya untuk aset yang memiliki personel)
+//    Petugas Langsir diinput manual per stasiun di halaman Personel & SDM
+// =========================================================================
+const assetLookup = new Map();
+stasiunList.forEach((s) => assetLookup.set(s.id, s));
+jplList.forEach((j) => assetLookup.set(j.id, j));
+
+const existingGroups = new Map();
+for (const p of personelRoster) {
+  if (!p.assetId) continue;
+  if (p.jabatan !== "PPKA" && p.jabatan !== "PJL") continue;
+  const key = `${p.assetId}|${p.jabatan}`;
+  let g = existingGroups.get(key);
+  if (!g) {
+    g = { assetId: p.assetId, jabatan: p.jabatan, organik: 0, nonOrganik: 0 };
+    existingGroups.set(key, g);
+  }
+  if (p.statusKepegawaian === "Non Organik") g.nonOrganik++;
+  else g.organik++;
+}
+
+const kebutuhanList = [];
+for (const g of existingGroups.values()) {
+  const asset = assetLookup.get(g.assetId);
+  if (!asset) continue;
+  const totalEx = g.organik + g.nonOrganik;
+  if (totalEx === 0) continue; // Abaikan aset tanpa personel di kedudukan tersebut
+
+  if (g.jabatan === "PPKA") {
+    const isBesar =
+      asset.type === "stasiun" &&
+      (asset.kelas.includes("I") || asset.kelas.includes("A") || asset.kelas.includes("Besar"));
+    const shift = isBesar ? 4 : 3;
+    const koef = 1.228956;
+    const idx = 1.041667;
+    const hitungan = Number((1 * shift * 1 * koef * idx).toFixed(2));
+    const ditetapkan = Math.round(hitungan);
+    kebutuhanList.push({
+      id: `SDM-${asset.id}-PPKA`,
+      assetId: asset.id,
+      assetName: asset.name,
+      assetType: asset.type,
+      daop: asset.daop,
+      jabatan: "PPKA",
+      team: "Operasi",
+      tempatDilayani: 1,
+      shiftPerHari: shift,
+      orangPerShift: 1,
+      koefisien: koef,
+      indeks: idx,
+      kebutuhanHitungan: hitungan,
+      kebutuhanDitetapkan: ditetapkan,
+      organik: g.organik,
+      nonOrganik: g.nonOrganik,
+      jumlahEksisting: totalEx,
+      selisih: totalEx - ditetapkan,
+      updatedAt: "2026-12-16",
+    });
+  } else if (g.jabatan === "PJL") {
+    const koef = 1.212625;
+    const idx = 1.04;
+    const hitungan = Number((1 * 3 * 1 * koef * idx).toFixed(2));
+    const ditetapkan = Math.round(hitungan); // 4
+    const isJJ =
+      asset.type === "jpl" && asset.guardStatus.toUpperCase().includes("JJ");
+    kebutuhanList.push({
+      id: `SDM-${asset.id}-PJL`,
+      assetId: asset.id,
+      assetName: asset.name,
+      assetType: asset.type,
+      daop: asset.daop,
+      jabatan: "PJL",
+      team: isJJ ? "JJ" : "Operasi",
+      tempatDilayani: 1,
+      shiftPerHari: 3,
+      orangPerShift: 1,
+      koefisien: koef,
+      indeks: idx,
+      kebutuhanHitungan: hitungan,
+      kebutuhanDitetapkan: ditetapkan,
+      organik: g.organik,
+      nonOrganik: g.nonOrganik,
+      jumlahEksisting: totalEx,
+      selisih: totalEx - ditetapkan,
+      updatedAt: "2026-12-16",
+    });
+  }
 }
 
 fs.writeFileSync(
   path.join(OUT_DIR, "sdm-initial.json"),
-  JSON.stringify({ kebutuhan: kebutuhanList, personel: personelRoster })
+  JSON.stringify({
+    kebutuhan: kebutuhanList,
+    personel: personelRoster,
+    meta: { mutasiCount, keluarCount, octCount: octByNipp.size, novCount: novNipps.size },
+  })
 );
 
 console.log(
-  `   -> ${personelRoster.length} pekerja riil OP (Nov 2026), ${mutasiCount} mutasi/rotasi terdeteksi vs Okt 2026, ${kebutuhanList.length} formasi SDM.`
+  `   -> ${personelRoster.length} pekerja riil OP (Nov 2026), ${mutasiCount} mutasi/rotasi, ${keluarCount} keluar/pindah vs Okt 2026, ${kebutuhanList.length} formasi SDM (PJL & PPKA).`
 );
 console.log("Selesai membangun seluruh dataset JSON di public/data/!");

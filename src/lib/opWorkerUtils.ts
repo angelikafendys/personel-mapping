@@ -17,6 +17,7 @@ export const DATA_PEKERJA_OP_HEADERS = [
   "TMT ORGANIK",
   "PERSONNEL AREA",
   "POSISI",
+  "KEDUDUKAN",
   "ABBR. ORG",
   "ABBR. KORSA",
   "KORSA TEXT",
@@ -57,15 +58,23 @@ export function parseDataPekerjaOpRows(
     if (!nipp || !nama) continue;
 
     const posisi = String(r.POSISI || r.JABATAN || r.jabatan || "").trim();
+    const kedudukan = String(r.KEDUDUKAN || r.kedudukan || "").trim();
     const area = String(r["PERSONNEL AREA"] || r.WILAYAH || r.wilayah || "").trim();
-    const korsa = String(r["KORSA TEXT"] || r["ABBR. KORSA"] || r.KEDUDUKAN || "").trim();
-    const daop = normalizeDaop(area || korsa);
+    const korsa = String(r["KORSA TEXT"] || r["ABBR. KORSA"] || "").trim();
+    const daop = normalizeDaop(area || korsa || kedudukan);
 
-    const matchedAsset = allAssets.find(
-      (a) =>
-        (posisi && a.name.toLowerCase().includes(posisi.toLowerCase())) ||
-        (korsa && a.name.toLowerCase().includes(korsa.toLowerCase()))
-    );
+    const kedLower = kedudukan.toLowerCase();
+    const matchedAsset =
+      (kedLower.length >= 3 &&
+        allAssets.find((a) => {
+          const nm = a.name.toLowerCase().replace(/^stasiun\s+/i, "");
+          return nm === kedLower || nm.includes(kedLower) || kedLower.includes(nm);
+        })) ||
+      allAssets.find(
+        (a) =>
+          (posisi && a.name.toLowerCase().includes(posisi.toLowerCase())) ||
+          (korsa && a.name.toLowerCase().includes(korsa.toLowerCase()))
+      );
 
     const prev = existingMap.get(nipp);
     let mutasiStatus: PersonnelRecord["mutasiStatus"] = "Tetap";
@@ -75,10 +84,11 @@ export function parseDataPekerjaOpRows(
       mutasiKeterangan = "Pekerja baru ditambahkan";
     } else if (
       (prev.posisiAsli && posisi && prev.posisiAsli !== posisi) ||
-      (prev.personnelArea && area && prev.personnelArea !== area)
+      (prev.personnelArea && area && prev.personnelArea !== area) ||
+      (prev.kedudukan && kedudukan && prev.kedudukan !== kedudukan)
     ) {
       mutasiStatus = "Mutasi/Rotasi";
-      mutasiKeterangan = `Sebelumnya: ${prev.posisiAsli || prev.jabatan} (${prev.personnelArea || prev.wilayah}) -> Baru: ${posisi} (${area})`;
+      mutasiKeterangan = `Sebelumnya: ${prev.posisiAsli || prev.jabatan} (${prev.kedudukan || prev.personnelArea || prev.wilayah}) -> Baru: ${posisi} (${kedudukan || area})`;
     }
 
     const empSub = String(r["EMP. SUBGROUP"] || r["PY GROUP"] || "").trim();
@@ -114,8 +124,8 @@ export function parseDataPekerjaOpRows(
       noTelepon: String(r["NO TELEPON"] || "").trim(),
       alamat: String(r.ALAMAT || "").trim(),
       assetId: matchedAsset?.id || prev?.assetId || "",
-      lokasi: matchedAsset?.name || area || korsa || "-",
-      kedudukan: area || korsa || "-",
+      lokasi: matchedAsset?.name || kedudukan || area || korsa || "-",
+      kedudukan: kedudukan || area || korsa || "-",
       wilayah: daop,
       statusKepegawaian,
       noSertifikat: String(r["NO SERTIFIKAT"] || prev?.noSertifikat || "-").trim(),
@@ -178,6 +188,7 @@ export function exportDataPekerjaOpWorkbook(
     "TMT ORGANIK": p.tmtOrganik || "",
     "PERSONNEL AREA": p.personnelArea || p.wilayah,
     POSISI: p.posisiAsli || p.jabatan,
+    KEDUDUKAN: p.kedudukan || "",
     "ABBR. ORG": p.abbrOrg || "",
     "ABBR. KORSA": p.abbrKorsa || "",
     "KORSA TEXT": p.korsaText || "",
