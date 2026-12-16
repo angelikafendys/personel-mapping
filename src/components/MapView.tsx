@@ -781,13 +781,13 @@ export default function MapView({ initialAssetId }: { initialAssetId?: string | 
             {activeCardRisk.reason}
           </p>
 
-          <div className="mt-3 grid grid-cols-3 gap-2">
+          <div className="mt-3 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
             <button
               onClick={() => {
                 setSelectedAsset(activeCardAsset);
                 setDrawerTab("ibpr");
               }}
-              className="rounded-xl bg-blue-600 py-2 text-xs font-bold text-white shadow-sm hover:bg-blue-700"
+              className="rounded-xl bg-blue-600 py-2 text-[11px] font-bold text-white shadow-sm hover:bg-blue-700"
             >
               IBPR ({activeCardRisk.openIbprCount})
             </button>
@@ -796,7 +796,7 @@ export default function MapView({ initialAssetId }: { initialAssetId?: string | 
                 setSelectedAsset(activeCardAsset);
                 setDrawerTab("personel");
               }}
-              className="rounded-xl bg-indigo-600 py-2 text-xs font-bold text-white shadow-sm hover:bg-indigo-700"
+              className="rounded-xl bg-indigo-600 py-2 text-[11px] font-bold text-white shadow-sm hover:bg-indigo-700"
             >
               Personel
             </button>
@@ -805,9 +805,18 @@ export default function MapView({ initialAssetId }: { initialAssetId?: string | 
                 setSelectedAsset(activeCardAsset);
                 setDrawerTab("fasilitas");
               }}
-              className="rounded-xl bg-teal-600 py-2 text-xs font-bold text-white shadow-sm hover:bg-teal-700"
+              className="rounded-xl bg-teal-600 py-2 text-[11px] font-bold text-white shadow-sm hover:bg-teal-700"
             >
               Fasilitas
+            </button>
+            <button
+              onClick={() => {
+                setSelectedAsset(activeCardAsset);
+                setDrawerTab("temuan");
+              }}
+              className="rounded-xl bg-amber-600 py-2 text-[11px] font-bold text-white shadow-sm hover:bg-amber-700"
+            >
+              Temuan
             </button>
           </div>
         </div>

@@ -6,7 +6,9 @@ import {
   AlertTriangle,
   Building2,
   CheckCircle2,
+  ClipboardCheck,
   Download,
+  ExternalLink,
   FileText,
   FileUp,
   Plus,
@@ -26,7 +28,7 @@ import {
 import { getRetirementStatus, getSoonestCertExpiry } from "@/lib/certification";
 import { PersonnelFormModal } from "@/components/PersonnelFormModal";
 
-export type DrawerTab = "ibpr" | "personel" | "fasilitas";
+export type DrawerTab = "ibpr" | "personel" | "fasilitas" | "temuan";
 
 function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number) {
   const R = 6371;
@@ -58,6 +60,8 @@ export function AssetDrawer({
     personnelNeeds,
     personnelRoster,
     rumahList,
+    temuanStasiun,
+    facilities,
     getAssetRisk,
     addOrUpdateIbpr,
     bulkImportIbpr,
@@ -98,6 +102,21 @@ export function AssetDrawer({
   const assetRoster = useMemo(
     () => (asset ? personnelRoster.filter((p) => p.assetId === asset.id) : []),
     [asset, personnelRoster]
+  );
+
+  const assetTemuan = useMemo(() => {
+    if (!asset || asset.type !== "stasiun") return [];
+    const cleanName = asset.name.toLowerCase().replace(/^stasiun\s+/, "").trim();
+    return temuanStasiun.filter(
+      (t) =>
+        t.assetId === asset.id ||
+        t.stasiunName.toLowerCase().includes(cleanName)
+    );
+  }, [asset, temuanStasiun]);
+
+  const assetFacilities = useMemo(
+    () => (asset ? facilities.filter((f) => f.assetId === asset.id) : []),
+    [asset, facilities]
   );
 
   const nearestRumah = useMemo(() => {
@@ -231,40 +250,51 @@ export function AssetDrawer({
           <b>Status Monitoring:</b> {risk.reason}
         </div>
 
-        {/* 3 Action Tabs */}
-        <div className="mt-4 grid grid-cols-3 gap-2">
+        {/* 4 Action Tabs */}
+        <div className="mt-4 grid grid-cols-4 gap-1.5">
           <button
             onClick={() => onTabChange("ibpr")}
-            className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-bold transition ${
+            className={`flex items-center justify-center gap-1 rounded-xl py-2 text-[11px] font-bold transition ${
               activeTab === "ibpr"
                 ? "bg-blue-600 text-white shadow-sm"
                 : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
             }`}
           >
-            <ShieldAlert className="h-4 w-4" />
+            <ShieldAlert className="h-3.5 w-3.5" />
             IBPR ({assetIbpr.length})
           </button>
           <button
             onClick={() => onTabChange("personel")}
-            className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-bold transition ${
+            className={`flex items-center justify-center gap-1 rounded-xl py-2 text-[11px] font-bold transition ${
               activeTab === "personel"
                 ? "bg-blue-600 text-white shadow-sm"
                 : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
             }`}
           >
-            <Users className="h-4 w-4" />
-            Personel ({assetRoster.length})
+            <Users className="h-3.5 w-3.5" />
+            SDM ({assetRoster.length})
           </button>
           <button
             onClick={() => onTabChange("fasilitas")}
-            className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-bold transition ${
+            className={`flex items-center justify-center gap-1 rounded-xl py-2 text-[11px] font-bold transition ${
               activeTab === "fasilitas"
                 ? "bg-blue-600 text-white shadow-sm"
                 : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
             }`}
           >
-            <Building2 className="h-4 w-4" />
+            <Building2 className="h-3.5 w-3.5" />
             Fasilitas
+          </button>
+          <button
+            onClick={() => onTabChange("temuan")}
+            className={`flex items-center justify-center gap-1 rounded-xl py-2 text-[11px] font-bold transition ${
+              activeTab === "temuan"
+                ? "bg-blue-600 text-white shadow-sm"
+                : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+            }`}
+          >
+            <ClipboardCheck className="h-3.5 w-3.5" />
+            Temuan ({assetTemuan.length})
           </button>
         </div>
       </div>
@@ -606,11 +636,33 @@ export function AssetDrawer({
 
         {activeTab === "fasilitas" && (
           <div className="space-y-4">
-            <div className="rounded-xl border border-blue-200 bg-blue-50 p-3.5 text-xs text-blue-900">
-              <b>Info Modul Fasilitas:</b> Saat ini menampilkan data <b>Rumah Istirahat</b>{" "}
-              (Griya Karya &amp; Rumah Singgah) yang tersedia. Format input detail Fasilitas Personel
-              &amp; Kebutuhan Lainnya akan menyusul pada pembaruan berikutnya.
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900">
+                Fasilitas Personel (Alat Komunikasi, Safety &amp; Rumah Istirahat)
+              </h3>
+              <Link href="/fasilitas" className="text-xs font-semibold text-blue-600 hover:underline">
+                Kelola Fasilitas &rarr;
+              </Link>
             </div>
+
+            {assetFacilities.length > 0 && (
+              <div className="space-y-2">
+                {assetFacilities.map((f) => (
+                  <div key={f.id} className="rounded-xl border border-slate-200 p-3 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="rounded bg-blue-100 px-2 py-0.5 text-[10px] font-bold text-blue-800">
+                        {f.kategori}
+                      </span>
+                      <span className="font-bold text-emerald-700">
+                        {f.kondisi} &middot; {f.jumlah} unit
+                      </span>
+                    </div>
+                    <p className="mt-1.5 font-bold text-slate-900">{f.nama}</p>
+                    <p className="text-[11px] text-slate-500">{f.keterangan}</p>
+                  </div>
+                ))}
+              </div>
+            )}
 
             {asset.type === "rumah_istirahat" ? (
               <div className="rounded-xl border border-slate-200 p-4 text-xs space-y-2">
@@ -633,10 +685,10 @@ export function AssetDrawer({
               </div>
             ) : (
               <div>
-                <h3 className="text-sm font-bold text-slate-900">
-                  Rumah Istirahat Terdekat dari {asset.name}
-                </h3>
-                <div className="mt-2.5 space-y-2.5">
+                <h4 className="text-xs font-bold uppercase tracking-wide text-slate-600">
+                  Griya Karya &amp; Rumah Singgah Terdekat
+                </h4>
+                <div className="mt-2 space-y-2">
                   {nearestRumah.map((r) => (
                     <div
                       key={r.id}
@@ -655,6 +707,67 @@ export function AssetDrawer({
                     </div>
                   ))}
                 </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {activeTab === "temuan" && (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900">
+                Temuan Stasiun (Rampcheck &amp; Cek Lintas)
+              </h3>
+              <Link
+                href="/temuan-stasiun"
+                className="text-xs font-semibold text-blue-600 hover:underline"
+              >
+                Kelola &amp; Import/Export &rarr;
+              </Link>
+            </div>
+
+            {asset.type !== "stasiun" ? (
+              <div className="rounded-xl border border-dashed border-slate-300 p-5 text-center text-xs text-slate-500">
+                Temuan Stasiun hanya tersedia untuk aset bertipe <b>Stasiun</b>.
+              </div>
+            ) : assetTemuan.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-300 p-5 text-center text-xs text-slate-500">
+                Belum ada catatan Temuan Stasiun untuk {asset.name}.
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {assetTemuan.map((t) => (
+                  <div key={t.id} className="rounded-xl border border-slate-200 p-3.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="rounded bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                        {t.kategori} &middot; {t.tanggalTemuan}
+                      </span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                          t.status === "CLOSE"
+                            ? "bg-emerald-100 text-emerald-700"
+                            : "bg-red-100 text-red-700"
+                        }`}
+                      >
+                        {t.status}
+                      </span>
+                    </div>
+                    <p className="mt-2 font-semibold text-slate-900">{t.temuan}</p>
+                    <p className="mt-1 text-[11px] text-slate-600">
+                      <b>Tindak Lanjut ({t.tanggalTl}):</b> {t.detailTl}
+                    </p>
+                    {t.linkDokumentasi && t.linkDokumentasi.startsWith("http") && (
+                      <a
+                        href={t.linkDokumentasi}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-bold text-blue-600 hover:underline"
+                      >
+                        Lihat Dokumentasi <ExternalLink className="h-3 w-3" />
+                      </a>
+                    )}
+                  </div>
+                ))}
               </div>
             )}
           </div>

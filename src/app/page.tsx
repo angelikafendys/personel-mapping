@@ -26,6 +26,7 @@ import {
   getRetirementStatus,
   getSoonestCertExpiry,
 } from "@/lib/certification";
+import { exportDataPekerjaOpWorkbook } from "@/lib/opWorkerUtils";
 import { PersonnelFormModal } from "@/components/PersonnelFormModal";
 import { GoogleSheetImportModal } from "@/components/GoogleSheetImportModal";
 
@@ -42,6 +43,7 @@ export default function DashboardPage() {
     ibprItems,
     personnelNeeds,
     personnelRoster,
+    temuanStasiun,
     deletePersonnel,
     getAssetRisk,
   } = useAppData();
@@ -127,8 +129,20 @@ export default function DashboardPage() {
       pjl: scoped.filter((p) => p.jabatan === "PJL").length,
       ppka: scoped.filter((p) => p.jabatan === "PPKA").length,
       langsir: scoped.filter((p) => p.jabatan === "Petugas Langsir").length,
+      mutasi: scoped.filter((p) => p.mutasiStatus === "Mutasi/Rotasi").length,
+      mandatory: scoped.reduce((s, p) => s + (p.mandatoryCount || 0), 0),
+      nonMandatory: scoped.reduce((s, p) => s + (p.nonMandatoryCount || 0), 0),
     };
   }, [personnelRoster, selectedDaop]);
+
+  const temuanSummary = useMemo(() => {
+    const scoped =
+      selectedDaop === "ALL"
+        ? temuanStasiun
+        : temuanStasiun.filter((t) => t.daop === selectedDaop);
+    const open = scoped.filter((t) => t.status === "OPEN").length;
+    return { total: scoped.length, open, close: scoped.length - open, recent: scoped.slice(0, 5) };
+  }, [temuanStasiun, selectedDaop]);
 
   const filteredRoster = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -335,7 +349,8 @@ export default function DashboardPage() {
             <p className="mt-1 text-2xl font-bold text-slate-900">{rosterSummary.total} org</p>
             <p className="mt-0.5 text-[11px] text-slate-500">
               PJL: <b>{rosterSummary.pjl}</b> &middot; PPKA: <b>{rosterSummary.ppka}</b> &middot; Langsir:{" "}
-              <b>{rosterSummary.langsir}</b>
+              <b>{rosterSummary.langsir}</b> &middot; Mutasi (Okt&rarr;Nov):{" "}
+              <b className="text-amber-700">{rosterSummary.mutasi}</b>
             </p>
           </div>
           <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5">
@@ -394,7 +409,7 @@ export default function DashboardPage() {
             </p>
           ) : (
             <div className="mt-3 max-h-[300px] space-y-2.5 overflow-auto">
-              {expiringPersonnel.map(({ person, cert }) => {
+              {expiringPersonnel.slice(0, 20).map(({ person, cert }) => {
                 const isExpired = cert.urgency === "expired";
                 const isCritical = cert.urgency === "critical";
                 return (
@@ -480,7 +495,7 @@ export default function DashboardPage() {
             </p>
           ) : (
             <div className="mt-3 max-h-[300px] space-y-2.5 overflow-auto">
-              {retiringPersonnel.map(({ person, retire }) => {
+              {retiringPersonnel.slice(0, 20).map(({ person, retire }) => {
                 const isRetired = retire.urgency === "retired";
                 const isCritical = retire.urgency === "critical";
                 return (
@@ -574,13 +589,16 @@ export default function DashboardPage() {
                 </button>
                 <button
                   onClick={() =>
-                    exportTemplateSdmWorkbook(personnelRoster, "Template_SDM_JJ_Data.xlsx")
+                    exportDataPekerjaOpWorkbook(
+                      filteredRoster.map((x) => x.person),
+                      "Data_Pekerja_OP_Export.xlsx"
+                    )
                   }
                   className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                  title="Download Excel sesuai format Template SDM JJ"
+                  title="Download Excel sesuai format Data Pekerja OP"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  Export
+                  Export OP
                 </button>
               </div>
             </div>
@@ -661,7 +679,7 @@ export default function DashboardPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {filteredRoster.map(({ person, cert }) => (
+                  {filteredRoster.slice(0, 30).map(({ person, cert }) => (
                     <tr key={person.id} className="hover:bg-slate-50/80">
                       <td className="px-3 py-2.5">
                         <div className="font-bold text-slate-900">{person.nama}</div>
@@ -904,6 +922,50 @@ export default function DashboardPage() {
                   ))}
                 </tbody>
               </table>
+            </div>
+          </div>
+
+          {/* Temuan Stasiun Summary */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h2 className="text-base font-bold text-slate-900">
+                Temuan Stasiun (Rampcheck &amp; Cek Lintas)
+              </h2>
+              <Link
+                href="/temuan-stasiun"
+                className="text-xs font-semibold text-blue-600 hover:underline"
+              >
+                Kelola ({temuanSummary.total}) &rarr;
+              </Link>
+            </div>
+            <div className="mt-3 grid grid-cols-2 gap-2 text-center text-xs">
+              <div className="rounded-xl border border-red-200 bg-red-50/70 p-2.5">
+                <span className="block text-[10px] font-semibold text-red-700">OPEN</span>
+                <b className="text-lg text-red-900">{temuanSummary.open}</b>
+              </div>
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-2.5">
+                <span className="block text-[10px] font-semibold text-emerald-700">CLOSE</span>
+                <b className="text-lg text-emerald-900">{temuanSummary.close}</b>
+              </div>
+            </div>
+            <div className="mt-3 space-y-2">
+              {temuanSummary.recent.map((t) => (
+                <div key={t.id} className="rounded-xl border border-slate-200 p-2.5 text-[11px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-slate-900">{t.stasiunName}</span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[9px] font-bold ${
+                        t.status === "CLOSE"
+                          ? "bg-emerald-100 text-emerald-700"
+                          : "bg-red-100 text-red-700"
+                      }`}
+                    >
+                      {t.status}
+                    </span>
+                  </div>
+                  <p className="mt-1 line-clamp-2 text-slate-600">{t.temuan}</p>
+                </div>
+              ))}
             </div>
           </div>
         </div>

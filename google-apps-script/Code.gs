@@ -61,34 +61,72 @@ const SHEET_SCHEMAS = {
     "nipp",
     "nama",
     "jabatan",
+    "posisiAsli",
+    "personnelArea",
+    "abbrOrg",
+    "abbrKorsa",
+    "korsaText",
+    "pyGroup",
+    "jobGroup",
+    "empSubgroup",
     "assetId",
     "lokasi",
     "wilayah",
-    "kedudukan",
-    "pyGroup",
-    "unitCode",
     "statusKepegawaian",
     "tmtBekerja",
+    "tmtOrganik",
     "tmtJabatan",
     "tmtPensiun",
-    "tahunPensiun",
     "ijazah",
+    "jurusan",
+    "noTelepon",
     "noSertifikat",
     "masaBerlakuSertifikat",
-    "sertifikasiDimiliki",
-    "sertifikasiStandar",
-    "kesesuaianSertifikasi",
     "statusSertifikasi",
-    "pengajuanSelanjutnya",
-    "noSertifikatPemeriksa",
-    "masaBerlakuPemeriksa",
-    "noSertifikatPerawat",
-    "masaBerlakuPerawat",
-    "noSertifikatAsp",
-    "masaBerlakuAsp",
-    "noSertifikatDjka2",
-    "masaBerlakuDjka2",
     "statusAktif",
+    "mutasiStatus",
+    "mutasiKeterangan",
+  ],
+  Temuan_Stasiun: [
+    "id",
+    "no",
+    "daop",
+    "qc",
+    "stasiunName",
+    "assetId",
+    "tanggalTemuan",
+    "kategori",
+    "temuan",
+    "tanggalTl",
+    "detailTl",
+    "linkDokumentasi",
+    "status",
+    "source",
+  ],
+  Pelatihan_Jadwal: [
+    "id",
+    "nipp",
+    "nama",
+    "jabatan",
+    "wilayah",
+    "namaPelatihan",
+    "kategori",
+    "jadwalTanggal",
+    "penyelenggara",
+    "prioritas",
+    "status",
+    "catatan",
+  ],
+  Fasilitas: [
+    "id",
+    "kategori",
+    "nama",
+    "assetId",
+    "lokasi",
+    "daop",
+    "jumlah",
+    "kondisi",
+    "keterangan",
   ],
 };
 
@@ -181,6 +219,9 @@ function doGet() {
     IBPR: readSheetObjects("IBPR"),
     Kebutuhan_SDM: readSheetObjects("Kebutuhan_SDM"),
     Personel: readSheetObjects("Personel"),
+    Temuan_Stasiun: readSheetObjects("Temuan_Stasiun"),
+    Pelatihan_Jadwal: readSheetObjects("Pelatihan_Jadwal"),
+    Fasilitas: readSheetObjects("Fasilitas"),
   };
   return ContentService.createTextOutput(JSON.stringify(data)).setMimeType(
     ContentService.MimeType.JSON
@@ -224,8 +265,11 @@ function doPost(e) {
       const ibprCount = upsertRows("IBPR", payload.data.IBPR || []);
       const sdmCount = upsertRows("Kebutuhan_SDM", payload.data.Kebutuhan_SDM || []);
       const perCount = upsertRows("Personel", payload.data.Personel || []);
+      const temuanCount = upsertRows("Temuan_Stasiun", payload.data.Temuan_Stasiun || []);
+      const trainCount = upsertRows("Pelatihan_Jadwal", payload.data.Pelatihan_Jadwal || []);
+      const fasCount = upsertRows("Fasilitas", payload.data.Fasilitas || []);
       return ContentService.createTextOutput(
-        JSON.stringify({ ok: true, ibprCount, sdmCount, perCount })
+        JSON.stringify({ ok: true, ibprCount, sdmCount, perCount, temuanCount, trainCount, fasCount })
       ).setMimeType(ContentService.MimeType.JSON);
     }
 

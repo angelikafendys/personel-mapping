@@ -4,6 +4,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import type {
   AnyAsset,
   AssetType,
+  FacilityItem,
   IbprItem,
   JalurRel,
   JplAsset,
@@ -12,6 +13,8 @@ import type {
   PersonnelRecord,
   RumahIstirahatAsset,
   StationAsset,
+  TemuanStasiunItem,
+  TrainingScheduleItem,
   UserRole,
   UserSession,
 } from "@/types/ibpr";
@@ -19,7 +22,13 @@ import { classifyIbprScore, computeCombinedRisk } from "@/lib/risk";
 
 const LS_IBPR = "kai_ibpr_v1_items";
 const LS_NEEDS = "kai_ibpr_v1_needs";
-const LS_ROSTER = "kai_ibpr_v1_roster";
+const LS_ROSTER = "kai_ibpr_v2_roster";
+const LS_TEMUAN = "kai_ibpr_v1_temuan";
+const LS_TRAINING = "kai_ibpr_v1_training";
+const LS_FACILITIES = "kai_ibpr_v1_facilities";
+const LS_STASIUN = "kai_ibpr_v2_stasiun";
+const LS_JPL = "kai_ibpr_v2_jpl";
+const LS_RUMAH = "kai_ibpr_v2_rumah";
 const LS_SHEETS_URL = "kai_ibpr_v1_sheets_url";
 
 interface AppDataContextValue {
@@ -36,6 +45,9 @@ interface AppDataContextValue {
   ibprItems: IbprItem[];
   personnelNeeds: PersonnelNeed[];
   personnelRoster: PersonnelRecord[];
+  temuanStasiun: TemuanStasiunItem[];
+  trainingSchedules: TrainingScheduleItem[];
+  facilities: FacilityItem[];
   sheetsUrl: string;
   setSheetsUrl: (url: string) => void;
   syncStatus: "idle" | "syncing" | "ok" | "error";
@@ -51,10 +63,76 @@ interface AppDataContextValue {
   addOrUpdatePersonnel: (person: PersonnelRecord) => Promise<void>;
   bulkImportPersonnel: (people: PersonnelRecord[]) => Promise<void>;
   deletePersonnel: (id: string) => Promise<void>;
+  addOrUpdateTemuan: (item: TemuanStasiunItem) => Promise<void>;
+  bulkImportTemuan: (items: TemuanStasiunItem[]) => Promise<void>;
+  deleteTemuan: (id: string) => Promise<void>;
+  addOrUpdateTraining: (item: TrainingScheduleItem) => Promise<void>;
+  deleteTraining: (id: string) => Promise<void>;
+  addOrUpdateFacility: (item: FacilityItem) => Promise<void>;
+  deleteFacility: (id: string) => Promise<void>;
+  upsertStations: (items: StationAsset[]) => void;
+  upsertJpls: (items: JplAsset[]) => void;
+  upsertRumah: (items: RumahIstirahatAsset[]) => void;
   canEditContext: (assetType?: AssetType, guardStatus?: string) => boolean;
   getAssetRisk: (asset: AnyAsset) => ReturnType<typeof computeCombinedRisk>;
   resetLocalDemoData: () => void;
 }
+
+const DEFAULT_FACILITIES: FacilityItem[] = [
+  {
+    id: "FAC-KOM-1",
+    kategori: "Alat Komunikasi",
+    nama: "Radio Lokomotif & HT Operasional PPKA",
+    assetId: "ST-THN-150",
+    lokasi: "Stasiun TARAHAN",
+    daop: "DIVRE IV TANJUNGKARANG",
+    jumlah: 6,
+    kondisi: "Baik",
+    keterangan: "Frekuensi VHF Operasional Stasiun & Langsiran",
+  },
+  {
+    id: "FAC-SAF-1",
+    kategori: "Safety",
+    nama: "APD Rompi Reflektif, Senter Semboyan & Stop Blok",
+    assetId: "ST-THN-150",
+    lokasi: "Stasiun TARAHAN",
+    daop: "DIVRE IV TANJUNGKARANG",
+    jumlah: 12,
+    kondisi: "Baik",
+    keterangan: "Perlengkapan keselamatan petugas langsir & PPKA",
+  },
+];
+
+const DEFAULT_TRAININGS: TrainingScheduleItem[] = [
+  {
+    id: "TRN-1",
+    nipp: "54321",
+    nama: "Ahmad Fauzi",
+    jabatan: "PPKA",
+    wilayah: "DIVRE IV TANJUNGKARANG",
+    namaPelatihan: "Diklat Refreshment & Sertifikasi PPKA Besar DJKA",
+    kategori: "Mandatory",
+    jadwalTanggal: "2027-01-20",
+    penyelenggara: "Pusdiklat Ir. H. Juanda / DJKA",
+    prioritas: "Tinggi",
+    status: "Terjadwal",
+    catatan: "Wajib untuk perpanjangan kecakapan PPKA",
+  },
+  {
+    id: "TRN-2",
+    nipp: "58910",
+    nama: "Budi Santoso",
+    jabatan: "Petugas Langsir",
+    wilayah: "DIVRE IV TANJUNGKARANG",
+    namaPelatihan: "Workshop Komunikasi Efektif & Pelayanan Prima",
+    kategori: "Non-Mandatory",
+    jadwalTanggal: "2027-02-12",
+    penyelenggara: "Unit SDM Divre IV",
+    prioritas: "Normal",
+    status: "Direncanakan",
+    catatan: "Pengembangan soft-skill operasional",
+  },
+];
 
 const AppDataContext = createContext<AppDataContextValue | null>(null);
 
@@ -69,9 +147,14 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
   const [ibprItems, setIbprItems] = useState<IbprItem[]>([]);
   const [personnelNeeds, setPersonnelNeeds] = useState<PersonnelNeed[]>([]);
   const [personnelRoster, setPersonnelRoster] = useState<PersonnelRecord[]>([]);
+  const [temuanStasiun, setTemuanStasiun] = useState<TemuanStasiunItem[]>([]);
+  const [trainingSchedules, setTrainingSchedules] = useState<TrainingScheduleItem[]>([]);
+  const [facilities, setFacilities] = useState<FacilityItem[]>([]);
+
   const [initialIbpr, setInitialIbpr] = useState<IbprItem[]>([]);
   const [initialNeeds, setInitialNeeds] = useState<PersonnelNeed[]>([]);
   const [initialRoster, setInitialRoster] = useState<PersonnelRecord[]>([]);
+  const [initialTemuan, setInitialTemuan] = useState<TemuanStasiunItem[]>([]);
 
   const [sheetsUrl, setSheetsUrlState] = useState<string>("");
   const [syncStatus, setSyncStatus] = useState<"idle" | "syncing" | "ok" | "error">("idle");
@@ -162,7 +245,8 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
             likelihood: l,
             severity: s,
             riskScore: score,
-            tingkatRisiko: (r.tingkatRisiko as IbprItem["tingkatRisiko"]) || classifyIbprScore(score),
+            tingkatRisiko:
+              (r.tingkatRisiko as IbprItem["tingkatRisiko"]) || classifyIbprScore(score),
           };
         });
         setIbprItems(normalized);
@@ -192,6 +276,18 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         setPersonnelRoster(data.Personel as PersonnelRecord[]);
         localStorage.setItem(LS_ROSTER, JSON.stringify(data.Personel));
       }
+      if (Array.isArray(data.Temuan_Stasiun) && data.Temuan_Stasiun.length > 0) {
+        setTemuanStasiun(data.Temuan_Stasiun as TemuanStasiunItem[]);
+        localStorage.setItem(LS_TEMUAN, JSON.stringify(data.Temuan_Stasiun));
+      }
+      if (Array.isArray(data.Pelatihan_Jadwal) && data.Pelatihan_Jadwal.length > 0) {
+        setTrainingSchedules(data.Pelatihan_Jadwal as TrainingScheduleItem[]);
+        localStorage.setItem(LS_TRAINING, JSON.stringify(data.Pelatihan_Jadwal));
+      }
+      if (Array.isArray(data.Fasilitas) && data.Fasilitas.length > 0) {
+        setFacilities(data.Fasilitas as FacilityItem[]);
+        localStorage.setItem(LS_FACILITIES, JSON.stringify(data.Fasilitas));
+      }
       setSyncStatus("ok");
       setLastSyncedAt(new Date().toLocaleTimeString("id-ID"));
       setSyncMessage("Berhasil sinkron dari Google Sheets.");
@@ -208,10 +304,21 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       data: {
         IBPR: ibprItems,
         Kebutuhan_SDM: personnelNeeds,
-        Personel: personnelRoster,
+        Personel: personnelRoster.slice(0, 500),
+        Temuan_Stasiun: temuanStasiun,
+        Pelatihan_Jadwal: trainingSchedules,
+        Fasilitas: facilities,
       },
     });
-  }, [ibprItems, personnelNeeds, personnelRoster, pushToSheets]);
+  }, [
+    ibprItems,
+    personnelNeeds,
+    personnelRoster,
+    temuanStasiun,
+    trainingSchedules,
+    facilities,
+    pushToSheets,
+  ]);
 
   useEffect(() => {
     let active = true;
@@ -222,7 +329,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
           typeof window !== "undefined" ? localStorage.getItem(LS_SHEETS_URL) || "" : "";
         if (active && savedUrl) setSheetsUrlState(savedUrl);
 
-        const [jalurR, staR, jplR, jplSumR, rumahR, ibprR, sdmR] = await Promise.all([
+        const [jalurR, staR, jplR, jplSumR, rumahR, ibprR, sdmR, temuanR] = await Promise.all([
           fetch("/data/jalur.json").then((r) => r.json()),
           fetch("/data/stasiun.json").then((r) => r.json()),
           fetch("/data/jpl.json").then((r) => r.json()),
@@ -230,26 +337,39 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
           fetch("/data/rumah-istirahat.json").then((r) => r.json()),
           fetch("/data/ibpr-initial.json").then((r) => r.json()),
           fetch("/data/sdm-initial.json").then((r) => r.json()),
+          fetch("/data/temuan-stasiun.json").then((r) => r.json()).catch(() => []),
         ]);
 
         if (!active) return;
         setJalurList(jalurR);
-        setStasiunList(staR);
-        setJplList(jplR);
+
+        const lsSta = localStorage.getItem(LS_STASIUN);
+        const lsJpl = localStorage.getItem(LS_JPL);
+        const lsRumah = localStorage.getItem(LS_RUMAH);
+
+        setStasiunList(lsSta ? JSON.parse(lsSta) : staR);
+        setJplList(lsJpl ? JSON.parse(lsJpl) : jplR);
         setJplSummary(jplSumR);
-        setRumahList(rumahR);
+        setRumahList(lsRumah ? JSON.parse(lsRumah) : rumahR);
 
         setInitialIbpr(ibprR);
         setInitialNeeds(sdmR.kebutuhan || []);
         setInitialRoster(sdmR.personel || []);
+        setInitialTemuan(temuanR || []);
 
         const lsIbpr = localStorage.getItem(LS_IBPR);
         const lsNeeds = localStorage.getItem(LS_NEEDS);
         const lsRoster = localStorage.getItem(LS_ROSTER);
+        const lsTemuan = localStorage.getItem(LS_TEMUAN);
+        const lsTraining = localStorage.getItem(LS_TRAINING);
+        const lsFacilities = localStorage.getItem(LS_FACILITIES);
 
         setIbprItems(lsIbpr ? JSON.parse(lsIbpr) : ibprR);
         setPersonnelNeeds(lsNeeds ? JSON.parse(lsNeeds) : sdmR.kebutuhan || []);
         setPersonnelRoster(lsRoster ? JSON.parse(lsRoster) : sdmR.personel || []);
+        setTemuanStasiun(lsTemuan ? JSON.parse(lsTemuan) : temuanR || []);
+        setTrainingSchedules(lsTraining ? JSON.parse(lsTraining) : DEFAULT_TRAININGS);
+        setFacilities(lsFacilities ? JSON.parse(lsFacilities) : DEFAULT_FACILITIES);
       } catch (err) {
         console.error("Failed loading initial data", err);
       } finally {
@@ -346,7 +466,9 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       setPersonnelRoster((prev) => {
         const idx = prev.findIndex((p) => p.id === person.id);
         const next = idx >= 0 ? prev.map((p) => (p.id === person.id ? person : p)) : [person, ...prev];
-        localStorage.setItem(LS_ROSTER, JSON.stringify(next));
+        try {
+          localStorage.setItem(LS_ROSTER, JSON.stringify(next));
+        } catch {}
         return next;
       });
       await pushToSheets({ action: "upsert", sheet: "Personel", item: person });
@@ -360,10 +482,12 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         const map = new Map(prev.map((p) => [p.id, p]));
         people.forEach((p) => map.set(p.id, p));
         const next = Array.from(map.values());
-        localStorage.setItem(LS_ROSTER, JSON.stringify(next));
+        try {
+          localStorage.setItem(LS_ROSTER, JSON.stringify(next));
+        } catch {}
         return next;
       });
-      await pushToSheets({ action: "bulk_upsert", sheet: "Personel", items: people });
+      await pushToSheets({ action: "bulk_upsert", sheet: "Personel", items: people.slice(0, 500) });
     },
     [pushToSheets]
   );
@@ -372,13 +496,140 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     async (id: string) => {
       setPersonnelRoster((prev) => {
         const next = prev.filter((p) => p.id !== id);
-        localStorage.setItem(LS_ROSTER, JSON.stringify(next));
+        try {
+          localStorage.setItem(LS_ROSTER, JSON.stringify(next));
+        } catch {}
         return next;
       });
       await pushToSheets({ action: "delete", sheet: "Personel", id });
     },
     [pushToSheets]
   );
+
+  const addOrUpdateTemuan = useCallback(
+    async (item: TemuanStasiunItem) => {
+      setTemuanStasiun((prev) => {
+        const idx = prev.findIndex((p) => p.id === item.id);
+        const next = idx >= 0 ? prev.map((p) => (p.id === item.id ? item : p)) : [item, ...prev];
+        localStorage.setItem(LS_TEMUAN, JSON.stringify(next));
+        return next;
+      });
+      await pushToSheets({ action: "upsert", sheet: "Temuan_Stasiun", item });
+    },
+    [pushToSheets]
+  );
+
+  const bulkImportTemuan = useCallback(
+    async (items: TemuanStasiunItem[]) => {
+      setTemuanStasiun((prev) => {
+        const map = new Map(prev.map((i) => [i.id, i]));
+        items.forEach((it) => map.set(it.id, it));
+        const next = Array.from(map.values());
+        localStorage.setItem(LS_TEMUAN, JSON.stringify(next));
+        return next;
+      });
+      await pushToSheets({ action: "bulk_upsert", sheet: "Temuan_Stasiun", items });
+    },
+    [pushToSheets]
+  );
+
+  const deleteTemuan = useCallback(
+    async (id: string) => {
+      setTemuanStasiun((prev) => {
+        const next = prev.filter((p) => p.id !== id);
+        localStorage.setItem(LS_TEMUAN, JSON.stringify(next));
+        return next;
+      });
+      await pushToSheets({ action: "delete", sheet: "Temuan_Stasiun", id });
+    },
+    [pushToSheets]
+  );
+
+  const addOrUpdateTraining = useCallback(
+    async (item: TrainingScheduleItem) => {
+      setTrainingSchedules((prev) => {
+        const idx = prev.findIndex((p) => p.id === item.id);
+        const next = idx >= 0 ? prev.map((p) => (p.id === item.id ? item : p)) : [item, ...prev];
+        localStorage.setItem(LS_TRAINING, JSON.stringify(next));
+        return next;
+      });
+      await pushToSheets({ action: "upsert", sheet: "Pelatihan_Jadwal", item });
+    },
+    [pushToSheets]
+  );
+
+  const deleteTraining = useCallback(
+    async (id: string) => {
+      setTrainingSchedules((prev) => {
+        const next = prev.filter((p) => p.id !== id);
+        localStorage.setItem(LS_TRAINING, JSON.stringify(next));
+        return next;
+      });
+      await pushToSheets({ action: "delete", sheet: "Pelatihan_Jadwal", id });
+    },
+    [pushToSheets]
+  );
+
+  const addOrUpdateFacility = useCallback(
+    async (item: FacilityItem) => {
+      setFacilities((prev) => {
+        const idx = prev.findIndex((p) => p.id === item.id);
+        const next = idx >= 0 ? prev.map((p) => (p.id === item.id ? item : p)) : [item, ...prev];
+        localStorage.setItem(LS_FACILITIES, JSON.stringify(next));
+        return next;
+      });
+      await pushToSheets({ action: "upsert", sheet: "Fasilitas", item });
+    },
+    [pushToSheets]
+  );
+
+  const deleteFacility = useCallback(
+    async (id: string) => {
+      setFacilities((prev) => {
+        const next = prev.filter((p) => p.id !== id);
+        localStorage.setItem(LS_FACILITIES, JSON.stringify(next));
+        return next;
+      });
+      await pushToSheets({ action: "delete", sheet: "Fasilitas", id });
+    },
+    [pushToSheets]
+  );
+
+  const upsertStations = useCallback((items: StationAsset[]) => {
+    setStasiunList((prev) => {
+      const map = new Map(prev.map((s) => [s.id, s]));
+      items.forEach((it) => map.set(it.id, it));
+      const next = Array.from(map.values());
+      try {
+        localStorage.setItem(LS_STASIUN, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, []);
+
+  const upsertJpls = useCallback((items: JplAsset[]) => {
+    setJplList((prev) => {
+      const map = new Map(prev.map((j) => [j.id, j]));
+      items.forEach((it) => map.set(it.id, it));
+      const next = Array.from(map.values());
+      try {
+        localStorage.setItem(LS_JPL, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, []);
+
+  const upsertRumah = useCallback((items: RumahIstirahatAsset[]) => {
+    setRumahList((prev) => {
+      const map = new Map(prev.map((r) => [r.id, r]));
+      items.forEach((it) => map.set(it.id, it));
+      const next = Array.from(map.values());
+      try {
+        localStorage.setItem(LS_RUMAH, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, []);
 
   const canEditContext = useCallback(
     (assetType?: AssetType, guardStatus?: string) => {
@@ -436,13 +687,24 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
   );
 
   const resetLocalDemoData = useCallback(() => {
-    localStorage.removeItem(LS_IBPR);
-    localStorage.removeItem(LS_NEEDS);
-    localStorage.removeItem(LS_ROSTER);
+    [
+      LS_IBPR,
+      LS_NEEDS,
+      LS_ROSTER,
+      LS_TEMUAN,
+      LS_TRAINING,
+      LS_FACILITIES,
+      LS_STASIUN,
+      LS_JPL,
+      LS_RUMAH,
+    ].forEach((k) => localStorage.removeItem(k));
     setIbprItems(initialIbpr);
     setPersonnelNeeds(initialNeeds);
     setPersonnelRoster(initialRoster);
-  }, [initialIbpr, initialNeeds, initialRoster]);
+    setTemuanStasiun(initialTemuan);
+    setTrainingSchedules(DEFAULT_TRAININGS);
+    setFacilities(DEFAULT_FACILITIES);
+  }, [initialIbpr, initialNeeds, initialRoster, initialTemuan]);
 
   return (
     <AppDataContext.Provider
@@ -460,6 +722,9 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         ibprItems,
         personnelNeeds,
         personnelRoster,
+        temuanStasiun,
+        trainingSchedules,
+        facilities,
         sheetsUrl,
         setSheetsUrl,
         syncStatus,
@@ -475,6 +740,16 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         addOrUpdatePersonnel,
         bulkImportPersonnel,
         deletePersonnel,
+        addOrUpdateTemuan,
+        bulkImportTemuan,
+        deleteTemuan,
+        addOrUpdateTraining,
+        deleteTraining,
+        addOrUpdateFacility,
+        deleteFacility,
+        upsertStations,
+        upsertJpls,
+        upsertRumah,
         canEditContext,
         getAssetRisk,
         resetLocalDemoData,

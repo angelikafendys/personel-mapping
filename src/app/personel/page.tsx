@@ -4,20 +4,29 @@ import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import * as XLSX from "xlsx";
 import {
+  ArrowRightLeft,
+  CalendarPlus,
   Download,
   Edit3,
   FileSpreadsheet,
   FileUp,
+  GraduationCap,
   Plus,
   Search,
   Trash2,
   UserPlus,
   Users,
 } from "lucide-react";
-import type { PersonnelJabatan, PersonnelNeed, PersonnelRecord } from "@/types/ibpr";
+import type {
+  PersonnelJabatan,
+  PersonnelNeed,
+  PersonnelRecord,
+  TrainingScheduleItem,
+} from "@/types/ibpr";
 import { useAppData } from "@/context/AppDataContext";
 import { calcPersonnelNeed, DEFAULT_SDM_PARAMS } from "@/lib/risk";
-import { exportTemplateSdmWorkbook, getSoonestCertExpiry } from "@/lib/certification";
+import { getSoonestCertExpiry } from "@/lib/certification";
+import { exportDataPekerjaOpWorkbook } from "@/lib/opWorkerUtils";
 import { PersonnelFormModal } from "@/components/PersonnelFormModal";
 import { GoogleSheetImportModal } from "@/components/GoogleSheetImportModal";
 
@@ -27,19 +36,25 @@ export default function PersonelPage() {
     daopList,
     personnelNeeds,
     personnelRoster,
+    trainingSchedules,
     upsertPersonnelNeed,
     bulkImportPersonnelNeeds,
     deletePersonnel,
+    addOrUpdateTraining,
+    deleteTraining,
   } = useAppData();
 
-  const [tab, setTab] = useState<"kebutuhan" | "roster">("roster");
+  const [tab, setTab] = useState<"roster" | "pelatihan" | "kebutuhan">("roster");
   const [search, setSearch] = useState("");
   const [daopFilter, setDaopFilter] = useState("ALL");
   const [jabatanFilter, setJabatanFilter] = useState("ALL");
+  const [mutasiFilter, setMutasiFilter] = useState("ALL");
+  const [page, setPage] = useState(1);
+  const PAGE_SIZE = 50;
 
   // Form Kebutuhan SDM
   const [showNeedForm, setShowNeedForm] = useState(false);
-  const [needAssetId, setNeedAssetId] = useState("ST-THN");
+  const [needAssetId, setNeedAssetId] = useState("ST-THN-150");
   const [needJabatan, setNeedJabatan] = useState<PersonnelJabatan>("PJL");
   const [tempatDilayani, setTempatDilayani] = useState(1);
   const [shiftPerHari, setShiftPerHari] = useState(3);
@@ -49,12 +64,28 @@ export default function PersonelPage() {
   const [organik, setOrganik] = useState(2);
   const [nonOrganik, setNonOrganik] = useState(1);
 
-  // Modals for Roster (Template SDM JJ + Google Sheet)
+  // Form Jadwal Pelatihan Mandatory / Non-Mandatory
+  const [showTrainForm, setShowTrainForm] = useState(false);
+  const [trainNipp, setTrainNipp] = useState("");
+  const [trainNamaPelatihan, setTrainNamaPelatihan] = useState("");
+  const [trainKategori, setTrainKategori] = useState<"Mandatory" | "Non-Mandatory">("Mandatory");
+  const [trainTanggal, setTrainTanggal] = useState("2027-02-01");
+  const [trainPenyelenggara, setTrainPenyelenggara] = useState("Pusdiklat KAI / DJKA");
+  const [trainPrioritas, setTrainPrioritas] = useState<"Tinggi" | "Sedang" | "Normal">("Tinggi");
+  const [trainStatus, setTrainStatus] = useState<"Direncanakan" | "Terjadwal" | "Selesai">("Terjadwal");
+
+  // Modals
   const [personModalOpen, setPersonModalOpen] = useState(false);
   const [editingPerson, setEditingPerson] = useState<PersonnelRecord | null>(null);
   const [sheetImportOpen, setSheetImportOpen] = useState(false);
 
   const assetMap = useMemo(() => new Map(allAssets.map((a) => [a.id, a])), [allAssets]);
+
+  const mutasiSummary = useMemo(() => {
+    const mutasi = personnelRoster.filter((p) => p.mutasiStatus === "Mutasi/Rotasi").length;
+    const baru = personnelRoster.filter((p) => p.mutasiStatus === "Baru").length;
+    return { mutasi, baru };
+  }, [personnelRoster]);
 
   const previewCalc = useMemo(
     () =>
@@ -84,16 +115,40 @@ export default function PersonelPage() {
 
   const filteredRoster = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return personnelRoster
-      .filter((p) => {
-        if (daopFilter !== "ALL" && p.wilayah !== daopFilter) return false;
-        if (jabatanFilter !== "ALL" && p.jabatan !== jabatanFilter) return false;
-        if (q && !`${p.nama} ${p.nipp} ${p.lokasi} ${p.jabatan} ${p.noSertifikat}`.toLowerCase().includes(q))
-          return false;
-        return true;
-      })
-      .map((p) => ({ person: p, cert: getSoonestCertExpiry(p) }));
-  }, [personnelRoster, daopFilter, jabatanFilter, search]);
+    return personnelRoster.filter((p) => {
+      if (daopFilter !== "ALL" && p.wilayah !== daopFilter) return false;
+      if (jabatanFilter !== "ALL" && p.jabatan !== jabatanFilter) return false;
+      if (mutasiFilter !== "ALL" && p.mutasiStatus !== mutasiFilter) return false;
+      if (
+        q &&
+        !`${p.nama} ${p.nipp} ${p.lokasi} ${p.posisiAsli || ""} ${p.jabatan} ${p.personnelArea || ""} ${p.mutasiKeterangan || ""}`
+          .toLowerCase()
+          .includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [personnelRoster, daopFilter, jabatanFilter, mutasiFilter, search]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredRoster.length / PAGE_SIZE));
+  const pagedRoster = useMemo(
+    () =>
+      filteredRoster
+        .slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
+        .map((p) => ({ person: p, cert: getSoonestCertExpiry(p) })),
+    [filteredRoster, page]
+  );
+
+  const trainingTotals = useMemo(() => {
+    let mand = 0;
+    let nonMand = 0;
+    personnelRoster.forEach((p) => {
+      mand += p.mandatoryCount || 0;
+      nonMand += p.nonMandatoryCount || 0;
+    });
+    return { mand, nonMand };
+  }, [personnelRoster]);
 
   const handleSaveNeed = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -115,6 +170,29 @@ export default function PersonelPage() {
     };
     await upsertPersonnelNeed(need);
     setShowNeedForm(false);
+  };
+
+  const handleSaveTraining = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const matched = personnelRoster.find(
+      (p) => p.nipp === trainNipp.trim() || p.nama.toLowerCase().includes(trainNipp.toLowerCase())
+    );
+    const item: TrainingScheduleItem = {
+      id: `TRN-${Date.now()}`,
+      nipp: matched?.nipp || trainNipp.trim(),
+      nama: matched?.nama || trainNipp.trim(),
+      jabatan: matched?.jabatan || "-",
+      wilayah: matched?.wilayah || "-",
+      namaPelatihan: trainNamaPelatihan,
+      kategori: trainKategori,
+      jadwalTanggal: trainTanggal,
+      penyelenggara: trainPenyelenggara,
+      prioritas: trainPrioritas,
+      status: trainStatus,
+    };
+    await addOrUpdateTraining(item);
+    setTrainNamaPelatihan("");
+    setShowTrainForm(false);
   };
 
   const handleImportNeedsExcel = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -196,35 +274,44 @@ export default function PersonelPage() {
           <div className="flex items-center gap-2">
             <Users className="h-5 w-5 text-blue-600" />
             <h1 className="text-xl font-bold text-slate-900">
-              Manajemen Personel &amp; Kebutuhan SDM (PJL, PPKA, Petugas Langsir)
+              Personel &amp; SDM (Data Riil OP, Mutasi/Rotasi, Pelatihan &amp; Kebutuhan SDM)
             </h1>
           </div>
           <p className="mt-1 text-xs text-slate-500">
-            Menggunakan rumus <code>Model kebutuhan personel SDM.xlsx</code> serta input &amp; impor{" "}
-            <code>Template SDM JJ.xlsx</code> / Google Spreadsheet.
+            Data pekerja riil <b>{personnelRoster.length.toLocaleString("id-ID")}</b> pegawai (Update Nov 2026) dengan pelacakan historis rotasi/mutasi dari Okt 2026 (<b>{mutasiSummary.mutasi} mutasi</b>, <b>{mutasiSummary.baru} baru</b>).
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => setTab("roster")}
-            className={`rounded-xl px-4 py-2 text-xs font-bold ${
+            className={`rounded-xl px-3.5 py-2 text-xs font-bold ${
               tab === "roster"
                 ? "bg-blue-600 text-white"
                 : "border border-slate-200 bg-white text-slate-700"
             }`}
           >
-            Roster Personel ({personnelRoster.length})
+            Roster Pekerja ({personnelRoster.length})
           </button>
           <button
-            onClick={() => setTab("kebutuhan")}
-            className={`rounded-xl px-4 py-2 text-xs font-bold ${
-              tab === "kebutuhan"
-                ? "bg-blue-600 text-white"
+            onClick={() => setTab("pelatihan")}
+            className={`rounded-xl px-3.5 py-2 text-xs font-bold ${
+              tab === "pelatihan"
+                ? "bg-indigo-600 text-white"
                 : "border border-slate-200 bg-white text-slate-700"
             }`}
           >
-            Kebutuhan SDM ({personnelNeeds.length})
+            Pelatihan &amp; Jadwal ({trainingSchedules.length})
+          </button>
+          <button
+            onClick={() => setTab("kebutuhan")}
+            className={`rounded-xl px-3.5 py-2 text-xs font-bold ${
+              tab === "kebutuhan"
+                ? "bg-slate-900 text-white"
+                : "border border-slate-200 bg-white text-slate-700"
+            }`}
+          >
+            Model Kebutuhan SDM ({personnelNeeds.length})
           </button>
         </div>
       </div>
@@ -236,14 +323,20 @@ export default function PersonelPage() {
             <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
             <input
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Cari nama, NIPP, aset, sertifikat..."
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1);
+              }}
+              placeholder="Cari nama, NIPP, posisi, stasiun..."
               className="rounded-xl border border-slate-200 bg-white py-2 pl-8 pr-3 text-xs"
             />
           </div>
           <select
             value={daopFilter}
-            onChange={(e) => setDaopFilter(e.target.value)}
+            onChange={(e) => {
+              setDaopFilter(e.target.value);
+              setPage(1);
+            }}
             className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
           >
             <option value="ALL">Semua Wilayah</option>
@@ -255,7 +348,10 @@ export default function PersonelPage() {
           </select>
           <select
             value={jabatanFilter}
-            onChange={(e) => setJabatanFilter(e.target.value)}
+            onChange={(e) => {
+              setJabatanFilter(e.target.value);
+              setPage(1);
+            }}
             className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
           >
             <option value="ALL">Semua Jabatan</option>
@@ -263,25 +359,40 @@ export default function PersonelPage() {
             <option value="PPKA">PPKA</option>
             <option value="Petugas Langsir">Petugas Langsir</option>
           </select>
+          {tab === "roster" && (
+            <select
+              value={mutasiFilter}
+              onChange={(e) => {
+                setMutasiFilter(e.target.value);
+                setPage(1);
+              }}
+              className="rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs font-semibold text-amber-900"
+            >
+              <option value="ALL">Semua Status Mutasi</option>
+              <option value="Mutasi/Rotasi">Mutasi / Rotasi ({mutasiSummary.mutasi})</option>
+              <option value="Baru">Pekerja Baru ({mutasiSummary.baru})</option>
+              <option value="Tetap">Tetap</option>
+            </select>
+          )}
         </div>
 
-        {tab === "roster" ? (
+        {tab === "roster" && (
           <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={() => setSheetImportOpen(true)}
               className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
             >
               <FileSpreadsheet className="h-4 w-4" />
-              Impor Google Sheet / Template SDM JJ
+              Impor Google Sheet / Excel OP
             </button>
             <button
               onClick={() =>
-                exportTemplateSdmWorkbook(personnelRoster, "Template_SDM_JJ_Export.xlsx")
+                exportDataPekerjaOpWorkbook(filteredRoster, "Data_Pekerja_OP_Export.xlsx")
               }
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
             >
               <Download className="h-4 w-4" />
-              Export Template SDM JJ
+              Export Data Pekerja OP
             </button>
             <button
               onClick={() => {
@@ -294,7 +405,19 @@ export default function PersonelPage() {
               Input Data Personel
             </button>
           </div>
-        ) : (
+        )}
+
+        {tab === "pelatihan" && (
+          <button
+            onClick={() => setShowTrainForm(!showTrainForm)}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700"
+          >
+            <CalendarPlus className="h-4 w-4" />
+            Jadwalkan Pelatihan
+          </button>
+        )}
+
+        {tab === "kebutuhan" && (
           <div className="flex flex-wrap items-center gap-2">
             <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
               <FileUp className="h-4 w-4" />
@@ -324,96 +447,350 @@ export default function PersonelPage() {
         )}
       </div>
 
+      {/* TAB 1: ROSTER PEKERJA RIIL OP */}
       {tab === "roster" && (
-        <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 text-[11px] uppercase text-slate-500">
-              <tr>
-                <th className="px-3 py-2.5">NIPP</th>
-                <th className="px-3 py-2.5">Nama</th>
-                <th className="px-3 py-2.5">Jabatan</th>
-                <th className="px-3 py-2.5">Kedudukan / Aset</th>
-                <th className="px-3 py-2.5">Wilayah</th>
-                <th className="px-3 py-2.5">Kepegawaian</th>
-                <th className="px-3 py-2.5">Sertifikasi &amp; Masa Berlaku</th>
-                <th className="px-3 py-2.5 text-right">Aksi</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {filteredRoster.map(({ person, cert }) => (
-                <tr key={person.id} className="hover:bg-slate-50">
-                  <td className="px-3 py-2.5 font-mono font-bold text-slate-700">{person.nipp}</td>
-                  <td className="px-3 py-2.5 font-semibold text-slate-900">{person.nama}</td>
-                  <td className="px-3 py-2.5">{person.jabatan}</td>
-                  <td className="px-3 py-2.5">
-                    <Link
-                      href={`/map?asset=${encodeURIComponent(person.assetId)}`}
-                      className="font-semibold text-blue-600 hover:underline"
-                    >
-                      {person.lokasi}
-                    </Link>
-                  </td>
-                  <td className="px-3 py-2.5 text-slate-600">{person.wilayah}</td>
-                  <td className="px-3 py-2.5">
-                    <div>{person.statusKepegawaian}</div>
-                    <span className="text-[10px] text-slate-400">{person.statusAktif}</span>
-                  </td>
-                  <td className="px-3 py-2.5">
-                    <div>{person.noSertifikat}</div>
-                    <div className="mt-0.5 flex items-center gap-1.5">
-                      <span className="text-[10px] text-slate-400">
-                        Exp: {cert.expiryDate || "-"}
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 text-[11px] uppercase text-slate-500">
+                <tr>
+                  <th className="px-3 py-2.5">NIPP / Nama</th>
+                  <th className="px-3 py-2.5">Posisi &amp; Area</th>
+                  <th className="px-3 py-2.5">Rotasi / Mutasi (Okt &rarr; Nov)</th>
+                  <th className="px-3 py-2.5">Pelatihan (Mand / Non)</th>
+                  <th className="px-3 py-2.5">Sertifikasi &amp; Pensiun</th>
+                  <th className="px-3 py-2.5 text-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {pagedRoster.map(({ person, cert }) => (
+                  <tr key={person.id} className="align-top hover:bg-slate-50">
+                    <td className="px-3 py-2.5 whitespace-nowrap">
+                      <div className="font-bold text-slate-900">{person.nama}</div>
+                      <span className="font-mono text-[11px] text-slate-500">
+                        NIPP: {person.nipp}
                       </span>
+                      <div className="text-[10px] text-slate-400">
+                        {person.empSubgroup || person.statusKepegawaian}
+                      </div>
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <div className="font-semibold text-slate-900">
+                        {person.posisiAsli || person.jabatan}
+                      </div>
+                      <div className="text-[11px] text-slate-600">
+                        {person.personnelArea || person.wilayah}
+                      </div>
+                      {person.assetId && (
+                        <Link
+                          href={`/map?asset=${encodeURIComponent(person.assetId)}`}
+                          className="text-[10px] font-semibold text-blue-600 hover:underline"
+                        >
+                          Lokasi: {person.lokasi} &rarr;
+                        </Link>
+                      )}
+                    </td>
+                    <td className="max-w-xs px-3 py-2.5">
+                      {person.mutasiStatus === "Mutasi/Rotasi" ? (
+                        <div>
+                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                            <ArrowRightLeft className="h-3 w-3" />
+                            Mutasi / Rotasi
+                          </span>
+                          <p className="mt-1 text-[10px] text-slate-600">
+                            {person.mutasiKeterangan}
+                          </p>
+                        </div>
+                      ) : person.mutasiStatus === "Baru" ? (
+                        <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-bold text-blue-800">
+                          Pekerja Baru (Nov)
+                        </span>
+                      ) : (
+                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                          Tetap
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2.5 whitespace-nowrap">
+                      <div className="flex items-center gap-1.5">
+                        <span className="rounded bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-800">
+                          Mand: {person.mandatoryCount || 0}
+                        </span>
+                        <span className="rounded bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                          Non: {person.nonMandatoryCount || 0}
+                        </span>
+                      </div>
+                      {person.recentTrainings && person.recentTrainings[0] && (
+                        <p className="mt-1 max-w-[190px] truncate text-[10px] text-slate-500">
+                          Terakhir: {person.recentTrainings[0].nama}
+                        </p>
+                      )}
+                    </td>
+                    <td className="px-3 py-2.5 whitespace-nowrap">
+                      <div className="text-[11px] font-medium text-slate-700">
+                        Sert: {person.noSertifikat || "-"}
+                      </div>
+                      <div className="text-[10px] text-slate-500">
+                        Exp: {cert.expiryDate || "-"} &middot; Pensiun: {person.tmtPensiun || "-"}
+                      </div>
+                    </td>
+                    <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          onClick={() => {
+                            setEditingPerson(person);
+                            setPersonModalOpen(true);
+                          }}
+                          className="inline-flex items-center gap-1 font-semibold text-blue-600 hover:underline"
+                        >
+                          <Edit3 className="h-3.5 w-3.5" />
+                          Edit
+                        </button>
+                        <button
+                          onClick={() => deletePersonnel(person.id)}
+                          className="text-slate-400 hover:text-red-600"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3 text-xs text-slate-600">
+            <span>
+              Menampilkan {pagedRoster.length} dari {filteredRoster.length.toLocaleString("id-ID")}{" "}
+              pekerja (Hal {page}/{totalPages})
+            </span>
+            <div className="flex gap-1.5">
+              <button
+                disabled={page <= 1}
+                onClick={() => setPage((p) => p - 1)}
+                className="rounded-lg border border-slate-200 px-3 py-1 font-semibold disabled:opacity-40"
+              >
+                Prev
+              </button>
+              <button
+                disabled={page >= totalPages}
+                onClick={() => setPage((p) => p + 1)}
+                className="rounded-lg border border-slate-200 px-3 py-1 font-semibold disabled:opacity-40"
+              >
+                Next
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: PELATIHAN MANDATORY & NON-MANDATORY + PENJADWALAN */}
+      {tab === "pelatihan" && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div className="rounded-2xl border border-indigo-200 bg-indigo-50/70 p-4">
+              <span className="text-xs font-semibold text-indigo-800">
+                Total Riwayat Pelatihan Mandatory
+              </span>
+              <p className="mt-1 text-2xl font-bold text-indigo-950">
+                {trainingTotals.mand.toLocaleString("id-ID")}
+              </p>
+              <p className="mt-0.5 text-[11px] text-indigo-700">
+                Sertifikasi DJKA, Diklat PPKA/PJL/Langsir, K3, Diksar
+              </p>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-white p-4">
+              <span className="text-xs font-semibold text-slate-500">
+                Total Riwayat Pelatihan Non-Mandatory
+              </span>
+              <p className="mt-1 text-2xl font-bold text-slate-900">
+                {trainingTotals.nonMand.toLocaleString("id-ID")}
+              </p>
+              <p className="mt-0.5 text-[11px] text-slate-500">
+                Pengembangan kompetensi, workshop &amp; soft-skill
+              </p>
+            </div>
+            <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4">
+              <span className="text-xs font-semibold text-emerald-800">
+                Rencana &amp; Jadwal Pelatihan Aktif
+              </span>
+              <p className="mt-1 text-2xl font-bold text-emerald-950">
+                {trainingSchedules.length} agenda
+              </p>
+              <p className="mt-0.5 text-[11px] text-emerald-700">
+                Tersinkron ke sheet <code>Pelatihan_Jadwal</code>
+              </p>
+            </div>
+          </div>
+
+          {showTrainForm && (
+            <form
+              onSubmit={handleSaveTraining}
+              className="rounded-2xl border border-indigo-200 bg-white p-5 shadow-sm text-xs space-y-3"
+            >
+              <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                <GraduationCap className="h-4 w-4 text-indigo-600" />
+                Susun Kebutuhan &amp; Jadwal Pelatihan Personel
+              </h2>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <label>
+                  <span className="font-semibold text-slate-700">NIPP atau Nama Pekerja *</span>
+                  <input
+                    required
+                    value={trainNipp}
+                    onChange={(e) => setTrainNipp(e.target.value)}
+                    placeholder="Ketik NIPP atau nama..."
+                    className="mt-1 w-full rounded-xl border border-slate-300 p-2"
+                  />
+                </label>
+                <label className="sm:col-span-2">
+                  <span className="font-semibold text-slate-700">Nama Pelatihan / Diklat *</span>
+                  <input
+                    required
+                    value={trainNamaPelatihan}
+                    onChange={(e) => setTrainNamaPelatihan(e.target.value)}
+                    placeholder="Mis. Diklat Refreshment PPKA / Sertifikasi PJL"
+                    className="mt-1 w-full rounded-xl border border-slate-300 p-2"
+                  />
+                </label>
+                <label>
+                  <span className="font-semibold text-slate-700">Kategori Pelatihan</span>
+                  <select
+                    value={trainKategori}
+                    onChange={(e) =>
+                      setTrainKategori(e.target.value as "Mandatory" | "Non-Mandatory")
+                    }
+                    className="mt-1 w-full rounded-xl border border-slate-300 p-2"
+                  >
+                    <option value="Mandatory">Mandatory (Wajib)</option>
+                    <option value="Non-Mandatory">Non-Mandatory</option>
+                  </select>
+                </label>
+                <label>
+                  <span className="font-semibold text-slate-700">Jadwal Tanggal</span>
+                  <input
+                    type="date"
+                    value={trainTanggal}
+                    onChange={(e) => setTrainTanggal(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-300 p-2"
+                  />
+                </label>
+                <label>
+                  <span className="font-semibold text-slate-700">Penyelenggara</span>
+                  <input
+                    value={trainPenyelenggara}
+                    onChange={(e) => setTrainPenyelenggara(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-300 p-2"
+                  />
+                </label>
+                <label>
+                  <span className="font-semibold text-slate-700">Prioritas</span>
+                  <select
+                    value={trainPrioritas}
+                    onChange={(e) =>
+                      setTrainPrioritas(e.target.value as TrainingScheduleItem["prioritas"])
+                    }
+                    className="mt-1 w-full rounded-xl border border-slate-300 p-2"
+                  >
+                    <option value="Tinggi">Tinggi</option>
+                    <option value="Sedang">Sedang</option>
+                    <option value="Normal">Normal</option>
+                  </select>
+                </label>
+                <label>
+                  <span className="font-semibold text-slate-700">Status</span>
+                  <select
+                    value={trainStatus}
+                    onChange={(e) =>
+                      setTrainStatus(e.target.value as TrainingScheduleItem["status"])
+                    }
+                    className="mt-1 w-full rounded-xl border border-slate-300 p-2"
+                  >
+                    <option value="Direncanakan">Direncanakan</option>
+                    <option value="Terjadwal">Terjadwal</option>
+                    <option value="Selesai">Selesai</option>
+                  </select>
+                </label>
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowTrainForm(false)}
+                  className="rounded-xl px-4 py-2 font-semibold text-slate-600"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="rounded-xl bg-indigo-600 px-4 py-2 font-bold text-white"
+                >
+                  Simpan Jadwal
+                </button>
+              </div>
+            </form>
+          )}
+
+          <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 text-[11px] uppercase text-slate-500">
+                <tr>
+                  <th className="px-3 py-2.5">NIPP / Nama</th>
+                  <th className="px-3 py-2.5">Nama Pelatihan</th>
+                  <th className="px-3 py-2.5">Kategori</th>
+                  <th className="px-3 py-2.5">Jadwal</th>
+                  <th className="px-3 py-2.5">Penyelenggara</th>
+                  <th className="px-3 py-2.5">Prioritas</th>
+                  <th className="px-3 py-2.5">Status</th>
+                  <th className="px-3 py-2.5 text-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {trainingSchedules.map((tr) => (
+                  <tr key={tr.id} className="hover:bg-slate-50">
+                    <td className="px-3 py-2.5">
+                      <div className="font-bold text-slate-900">{tr.nama}</div>
+                      <span className="font-mono text-[10px] text-slate-400">
+                        {tr.nipp} &middot; {tr.jabatan}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2.5 font-semibold text-slate-800">{tr.namaPelatihan}</td>
+                    <td className="px-3 py-2.5">
                       <span
                         className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                          cert.urgency === "expired"
+                          tr.kategori === "Mandatory"
                             ? "bg-red-100 text-red-700"
-                            : cert.urgency === "critical"
-                            ? "bg-orange-100 text-orange-700"
-                            : cert.urgency === "warning"
-                            ? "bg-amber-100 text-amber-800"
-                            : cert.urgency === "valid"
-                            ? "bg-emerald-100 text-emerald-700"
-                            : "bg-slate-100 text-slate-600"
+                            : "bg-slate-100 text-slate-700"
                         }`}
                       >
-                        {cert.urgency === "expired"
-                          ? "Expired"
-                          : cert.urgency === "critical" || cert.urgency === "warning"
-                          ? `${cert.daysLeft} hr lagi`
-                          : cert.urgency === "valid"
-                          ? "Valid"
-                          : "Belum Ada"}
+                        {tr.kategori}
                       </span>
-                    </div>
-                  </td>
-                  <td className="px-3 py-2.5 text-right whitespace-nowrap">
-                    <div className="flex items-center justify-end gap-2">
+                    </td>
+                    <td className="px-3 py-2.5 font-mono">{tr.jadwalTanggal}</td>
+                    <td className="px-3 py-2.5 text-slate-600">{tr.penyelenggara}</td>
+                    <td className="px-3 py-2.5 font-semibold">{tr.prioritas}</td>
+                    <td className="px-3 py-2.5">
+                      <span className="rounded-md bg-blue-50 px-2 py-0.5 text-[10px] font-bold text-blue-700">
+                        {tr.status}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2.5 text-right">
                       <button
-                        onClick={() => {
-                          setEditingPerson(person);
-                          setPersonModalOpen(true);
-                        }}
-                        className="inline-flex items-center gap-1 font-semibold text-blue-600 hover:underline"
-                      >
-                        <Edit3 className="h-3.5 w-3.5" />
-                        Edit
-                      </button>
-                      <button
-                        onClick={() => deletePersonnel(person.id)}
+                        onClick={() => deleteTraining(tr.id)}
                         className="text-slate-400 hover:text-red-600"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
+      {/* TAB 3: MODEL KEBUTUHAN SDM */}
       {tab === "kebutuhan" && (
         <div className="space-y-4">
           {showNeedForm && (
@@ -446,7 +823,7 @@ export default function PersonelPage() {
                     onChange={(e) => {
                       const j = e.target.value as PersonnelJabatan;
                       setNeedJabatan(j);
-                      const p = DEFAULT_SDM_PARAMS[j];
+                      const p = DEFAULT_SDM_PARAMS[j] || DEFAULT_SDM_PARAMS.PJL;
                       setShiftPerHari(p.shiftPerHari);
                       setOrangPerShift(p.orangPerShift);
                       setKoefisien(p.koefisien);
@@ -486,26 +863,6 @@ export default function PersonelPage() {
                     min={1}
                     value={orangPerShift}
                     onChange={(e) => setOrangPerShift(Number(e.target.value))}
-                    className="mt-1 w-full rounded-xl border border-slate-300 p-2"
-                  />
-                </label>
-                <label>
-                  <span className="font-semibold text-slate-700">Koefisien</span>
-                  <input
-                    type="number"
-                    step="0.0001"
-                    value={koefisien}
-                    onChange={(e) => setKoefisien(Number(e.target.value))}
-                    className="mt-1 w-full rounded-xl border border-slate-300 p-2"
-                  />
-                </label>
-                <label>
-                  <span className="font-semibold text-slate-700">Indeks</span>
-                  <input
-                    type="number"
-                    step="0.0001"
-                    value={indeks}
-                    onChange={(e) => setIndeks(Number(e.target.value))}
                     className="mt-1 w-full rounded-xl border border-slate-300 p-2"
                   />
                 </label>
@@ -572,8 +929,6 @@ export default function PersonelPage() {
                   <th className="px-3 py-2.5 text-right">Shift</th>
                   <th className="px-3 py-2.5 text-right">Hitungan</th>
                   <th className="px-3 py-2.5 text-right">Ditetapkan</th>
-                  <th className="px-3 py-2.5 text-right">Organik</th>
-                  <th className="px-3 py-2.5 text-right">Non-Org</th>
                   <th className="px-3 py-2.5 text-right">Eksisting</th>
                   <th className="px-3 py-2.5 text-right">Selisih</th>
                   <th className="px-3 py-2.5 text-right">Peta</th>
@@ -590,8 +945,6 @@ export default function PersonelPage() {
                     <td className="px-3 py-2.5 text-right font-mono font-bold">
                       {n.kebutuhanDitetapkan}
                     </td>
-                    <td className="px-3 py-2.5 text-right font-mono">{n.organik}</td>
-                    <td className="px-3 py-2.5 text-right font-mono">{n.nonOrganik}</td>
                     <td className="px-3 py-2.5 text-right font-mono">{n.jumlahEksisting}</td>
                     <td
                       className={`px-3 py-2.5 text-right font-mono font-bold ${
@@ -616,7 +969,6 @@ export default function PersonelPage() {
         </div>
       )}
 
-      {/* Modals */}
       <PersonnelFormModal
         open={personModalOpen}
         initialPerson={editingPerson}

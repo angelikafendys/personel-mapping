@@ -10,7 +10,7 @@ export type IbprRiskLevel = "Rendah" | "Sedang" | "Tinggi" | "Ekstrem";
 
 export type IbprStatus = "Open" | "In Progress" | "Closed";
 
-export type PersonnelJabatan = "PJL" | "PPKA" | "Petugas Langsir";
+export type PersonnelJabatan = "PJL" | "PPKA" | "Petugas Langsir" | string;
 
 export interface JalurRel {
   id: string;
@@ -54,7 +54,7 @@ export interface JplAsset {
   kabkot: string;
   provinsi: string;
   ownership: OwnershipType;
-  guardStatus: string; // Dijaga JJ | Dijaga OP | Dijaga Pihak Luar | Tidak Dijaga
+  guardStatus: string;
   km: string;
   petak: string;
   lat: number;
@@ -94,13 +94,13 @@ export interface IbprItem {
   assetType: AssetType;
   lokasi: string;
   daop: string;
-  kategori?: string; // UA / UC / Operasi / Prasarana
-  bahaya: string; // Unsafe Action / Unsafe Condition
+  kategori?: string;
+  bahaya: string;
   potensiRisiko: string;
   dampak: string;
   pengendalianExisting: string;
-  likelihood: number; // 1-5
-  severity: number; // 1-5
+  likelihood: number;
+  severity: number;
   riskScore: number;
   tingkatRisiko: IbprRiskLevel;
   rencanaMitigasi: string;
@@ -119,18 +119,41 @@ export interface PersonnelNeed {
   assetType: AssetType;
   daop: string;
   jabatan: PersonnelJabatan;
-  tempatDilayani: number; // c
-  shiftPerHari: number; // d
-  orangPerShift: number; // e
-  koefisien: number; // f
-  indeks: number; // g
-  kebutuhanHitungan: number; // c * d * e * f * g
-  kebutuhanDitetapkan: number; // rounded / manual target
+  tempatDilayani: number;
+  shiftPerHari: number;
+  orangPerShift: number;
+  koefisien: number;
+  indeks: number;
+  kebutuhanHitungan: number;
+  kebutuhanDitetapkan: number;
   organik: number;
   nonOrganik: number;
-  jumlahEksisting: number; // organik + nonOrganik
-  selisih: number; // jumlahEksisting - kebutuhanDitetapkan
+  jumlahEksisting: number;
+  selisih: number;
   updatedAt?: string;
+}
+
+export interface TrainingHistoryItem {
+  nama: string;
+  jenis: "Mandatory" | "Non-Mandatory";
+  tanggal: string;
+  noSertifikat: string;
+  validTo: string;
+}
+
+export interface TrainingScheduleItem {
+  id: string;
+  nipp: string;
+  nama: string;
+  jabatan: string;
+  wilayah: string;
+  namaPelatihan: string;
+  kategori: "Mandatory" | "Non-Mandatory";
+  jadwalTanggal: string;
+  penyelenggara: string;
+  prioritas: "Tinggi" | "Sedang" | "Normal";
+  status: "Direncanakan" | "Terjadwal" | "Selesai";
+  catatan?: string;
 }
 
 export interface PersonnelRecord {
@@ -142,14 +165,29 @@ export interface PersonnelRecord {
   lokasi: string;
   wilayah: string;
   kedudukan?: string;
+  posisiAsli?: string;
+  personnelArea?: string;
+  abbrOrg?: string;
+  abbrKorsa?: string;
+  korsaText?: string;
   pyGroup?: string;
+  jobGroup?: string;
+  empSubgroup?: string;
   unitCode?: string;
   statusKepegawaian: "Organik" | "Non Organik";
+  tempatLahir?: string;
+  tanggalLahir?: string;
   tmtBekerja?: string;
+  tmtOrganik?: string;
   tmtJabatan?: string;
   tmtPensiun?: string;
   tahunPensiun?: string;
   ijazah?: string;
+  jurusan?: string;
+  tglLulus?: string;
+  sekolah?: string;
+  noTelepon?: string;
+  alamat?: string;
   noSertifikat: string;
   masaBerlakuSertifikat: string;
   sertifikasiDimiliki?: string;
@@ -166,6 +204,49 @@ export interface PersonnelRecord {
   noSertifikatDjka2?: string;
   masaBerlakuDjka2?: string;
   statusAktif: "Aktif" | "Cuti" | "Diklat" | "Non Aktif";
+  mutasiStatus?: "Mutasi/Rotasi" | "Baru" | "Tetap";
+  mutasiKeterangan?: string;
+  mandatoryCount?: number;
+  nonMandatoryCount?: number;
+  recentTrainings?: TrainingHistoryItem[];
+}
+
+export type FacilityCategory =
+  | "Griya Karya"
+  | "Rumah Singgah"
+  | "Alat Komunikasi"
+  | "Safety";
+
+export interface FacilityItem {
+  id: string;
+  kategori: FacilityCategory;
+  nama: string;
+  assetId?: string;
+  lokasi: string;
+  daop: string;
+  jumlah: number;
+  kondisi: "Baik" | "Rusak Ringan" | "Rusak Berat" | "Kurang";
+  keterangan: string;
+  ownership?: OwnershipType;
+  lat?: number;
+  lon?: number;
+}
+
+export interface TemuanStasiunItem {
+  id: string;
+  no: string;
+  daop: string;
+  qc: string;
+  stasiunName: string;
+  assetId: string;
+  tanggalTemuan: string;
+  kategori: string;
+  temuan: string;
+  tanggalTl: string;
+  detailTl: string;
+  linkDokumentasi: string;
+  status: "OPEN" | "CLOSE";
+  source?: string;
 }
 
 export interface CombinedRiskAssessment {
