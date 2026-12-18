@@ -32,6 +32,17 @@ const LS_RUMAH = "kai_ibpr_v2_rumah";
 const LS_SHEETS_URL = "kai_ibpr_v1_sheets_url";
 const LS_SHEETS_EDIT_URL = "kai_ibpr_v1_sheets_edit_url";
 
+function normalizeSheetDate(val: unknown): string {
+  if (val === null || val === undefined) return "";
+  const s = String(val).trim();
+  if (!s) return "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  if (/^\d{4}-\d{2}-\d{2}T/.test(s)) return s.slice(0, 10);
+  const d = new Date(s);
+  if (!isNaN(d.getTime())) return d.toISOString().slice(0, 10);
+  return s;
+}
+
 export interface SdmMeta {
   mutasiCount: number;
   keluarCount: number;
@@ -64,7 +75,7 @@ interface AppDataContextValue {
   syncStatus: "idle" | "syncing" | "ok" | "error";
   syncMessage: string;
   lastSyncedAt: string | null;
-  pullFromSheets: () => Promise<void>;
+  pullFromSheets: (urlOverride?: string, opts?: { silent?: boolean }) => Promise<void>;
   pushAllToSheets: () => Promise<void>;
   addOrUpdateIbpr: (item: IbprItem) => Promise<void>;
   bulkImportIbpr: (items: IbprItem[]) => Promise<void>;
@@ -243,85 +254,169 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     [sheetsUrl]
   );
 
-  const pullFromSheets = useCallback(async () => {
-    const headers: Record<string, string> = {};
-    if (sheetsUrl) headers["x-sheets-url"] = sheetsUrl;
-    setSyncStatus("syncing");
-    setSyncMessage("Mengambil data terbaru dari Google Sheets...");
-    try {
-      const res = await fetch("/api/sheets", { headers, cache: "no-store" });
-      const data = await res.json();
-      if (!data.configured) {
-        setSyncStatus("idle");
-        setSyncMessage("URL Google Apps Script belum diatur.");
-        return;
+  const pullFromSheets = useCallback(
+    async (urlOverride?: string, opts?: { silent?: boolean }) => {
+      const targetUrl = urlOverride ?? sheetsUrl;
+      const headers: Record<string, string> = {};
+      if (targetUrl) headers["x-sheets-url"] = targetUrl;
+      if (!opts?.silent) {
+        setSyncStatus("syncing");
+        setSyncMessage("Mengambil data terbaru dari Google Sheets...");
       }
-      if (!data.ok) {
-        setSyncStatus("error");
-        setSyncMessage(data.error || "Gagal menarik data dari Google Sheets.");
-        return;
+      try {
+        const res = await fetch("/api/sheets", { headers, cache: "no-store" });
+        if (res.status === 401) {
+          if (!opts?.silent) setSyncStatus("idle");
+          return;
+        }
+        const data = await res.json();
+        if (!data.configured) {
+          if (!opts?.silent) {
+            setSyncStatus("idle");
+            setSyncMessage("URL Google Apps Script belum diatur.");
+          }
+          return;
+        }
+        if (!data.ok) {
+          if (!opts?.silent) {
+            setSyncStatus("error");
+            setSyncMessage(data.error || "Gagal menarik data dari Google Sheets.");
+          }
+          return;
+        }
+        if (Array.isArray(data.IBPR) && data.IBPR.length > 0) {
+          const normalized: IbprItem[] = data.IBPR.map((r: Record<string, unknown>) => {
+            const l = Number(r.likelihood) || 1;
+            const s = Number(r.severity) || 1;
+            const score = Number(r.riskScore) || l * s;
+            return {
+              ...(r as unknown as IbprItem),
+              id: String(r.id || ""),
+              assetId: String(r.assetId || ""),
+              assetName: String(r.assetName || r.lokasi || ""),
+              lokasi: String(r.lokasi || r.assetName || ""),
+              daop: String(r.daop || ""),
+              likelihood: l,
+              severity: s,
+              riskScore: score,
+              tingkatRisiko:
+                (r.tingkatRisiko as IbprItem["tingkatRisiko"]) || classifyIbprScore(score),
+              deadline: normalizeSheetDate(r.deadline) || String(r.deadline || ""),
+              updatedAt: normalizeSheetDate(r.updatedAt) || String(r.updatedAt || ""),
+            };
+          }).filter((i: IbprItem) => i.id);
+          setIbprItems(normalized);
+          localStorage.setItem(LS_IBPR, JSON.stringify(normalized));
+        }
+        if (Array.isArray(data.Kebutuhan_SDM) && data.Kebutuhan_SDM.length > 0) {
+          const normalizedNeeds: PersonnelNeed[] = data.Kebutuhan_SDM.map(
+            (r: Record<string, unknown>) => {
+              const ditetapkan = Number(r.kebutuhanDitetapkan) || 0;
+              const eksisting = Number(r.jumlahEksisting) || 0;
+              const selisih =
+                r.selisih !== undefined && r.selisih !== ""
+                  ? Number(r.selisih)
+                  : eksisting - ditetapkan;
+              return {
+                ...(r as unknown as PersonnelNeed),
+                id: String(r.id || ""),
+                assetId: String(r.assetId || ""),
+                assetName: String(r.assetName || ""),
+                daop: String(r.daop || ""),
+                team:
+                  r.team === "Operasi" || r.team === "JJ"
+                    ? r.team
+                    : String(r.jabatan || "") === "PJL" && String(r.assetType || "") === "jpl"
+                    ? "JJ"
+                    : "Operasi",
+                tempatDilayani: Number(r.tempatDilayani) || 1,
+                shiftPerHari: Number(r.shiftPerHari) || 3,
+                orangPerShift: Number(r.orangPerShift) || 1,
+                koefisien: Number(r.koefisien) || 1.21,
+                indeks: Number(r.indeks) || 1.04,
+                kebutuhanHitungan: Number(r.kebutuhanHitungan) || 0,
+                kebutuhanDitetapkan: ditetapkan,
+                organik: Number(r.organik) || 0,
+                nonOrganik: Number(r.nonOrganik) || 0,
+                jumlahEksisting: eksisting,
+                selisih,
+                updatedAt: normalizeSheetDate(r.updatedAt) || String(r.updatedAt || ""),
+              };
+            }
+          ).filter((n: PersonnelNeed) => n.id);
+          setPersonnelNeeds(normalizedNeeds);
+          localStorage.setItem(LS_NEEDS, JSON.stringify(normalizedNeeds));
+        }
+        if (Array.isArray(data.Personel) && data.Personel.length > 0) {
+          const normalizedRoster: PersonnelRecord[] = data.Personel.map(
+            (r: Record<string, unknown>) => ({
+              ...(r as unknown as PersonnelRecord),
+              id: String(r.id || `PER-${r.nipp || ""}`),
+              nipp: String(r.nipp || ""),
+              nama: String(r.nama || ""),
+              kedudukan: String(r.kedudukan || r.lokasi || "-"),
+              tanggalLahir: normalizeSheetDate(r.tanggalLahir),
+              tmtBekerja: normalizeSheetDate(r.tmtBekerja),
+              tmtOrganik: normalizeSheetDate(r.tmtOrganik),
+              tmtJabatan: normalizeSheetDate(r.tmtJabatan),
+              tmtPensiun: normalizeSheetDate(r.tmtPensiun),
+              masaBerlakuSertifikat: normalizeSheetDate(r.masaBerlakuSertifikat),
+              mandatoryCount: Number(r.mandatoryCount) || 0,
+              nonMandatoryCount: Number(r.nonMandatoryCount) || 0,
+            })
+          ).filter((p: PersonnelRecord) => p.nipp || p.nama);
+          setPersonnelRoster(normalizedRoster);
+          localStorage.setItem(LS_ROSTER, JSON.stringify(normalizedRoster));
+        }
+        if (Array.isArray(data.Temuan_Stasiun) && data.Temuan_Stasiun.length > 0) {
+          const normalizedTemuan: TemuanStasiunItem[] = data.Temuan_Stasiun.map(
+            (r: Record<string, unknown>, idx: number) => ({
+              ...(r as unknown as TemuanStasiunItem),
+              id: String(r.id || `TMN-${idx + 1}`),
+              no: Number(r.no) || idx + 1,
+              tanggalTemuan: normalizeSheetDate(r.tanggalTemuan) || String(r.tanggalTemuan || ""),
+              tanggalTl: normalizeSheetDate(r.tanggalTl) || String(r.tanggalTl || ""),
+              status: String(r.status || "OPEN").toUpperCase() === "CLOSE" ? "CLOSE" : "OPEN",
+            })
+          ).filter((t: TemuanStasiunItem) => t.id);
+          setTemuanStasiun(normalizedTemuan);
+          localStorage.setItem(LS_TEMUAN, JSON.stringify(normalizedTemuan));
+        }
+        if (Array.isArray(data.Pelatihan_Jadwal) && data.Pelatihan_Jadwal.length > 0) {
+          const normalizedTrain: TrainingScheduleItem[] = data.Pelatihan_Jadwal.map(
+            (r: Record<string, unknown>) => ({
+              ...(r as unknown as TrainingScheduleItem),
+              id: String(r.id || ""),
+              nipp: String(r.nipp || ""),
+              jadwalTanggal: normalizeSheetDate(r.jadwalTanggal) || String(r.jadwalTanggal || ""),
+            })
+          ).filter((t: TrainingScheduleItem) => t.id);
+          setTrainingSchedules(normalizedTrain);
+          localStorage.setItem(LS_TRAINING, JSON.stringify(normalizedTrain));
+        }
+        if (Array.isArray(data.Fasilitas) && data.Fasilitas.length > 0) {
+          const normalizedFac: FacilityItem[] = data.Fasilitas.map(
+            (r: Record<string, unknown>) => ({
+              ...(r as unknown as FacilityItem),
+              id: String(r.id || ""),
+              jumlah: Number(r.jumlah) || 0,
+            })
+          ).filter((f: FacilityItem) => f.id);
+          setFacilities(normalizedFac);
+          localStorage.setItem(LS_FACILITIES, JSON.stringify(normalizedFac));
+        }
+        setSyncStatus("ok");
+        setLastSyncedAt(new Date().toLocaleTimeString("id-ID"));
+        setSyncMessage("Berhasil sinkron dari Google Sheets.");
+      } catch (err) {
+        if (!opts?.silent) {
+          setSyncStatus("error");
+          setSyncMessage(String(err));
+        }
       }
-      if (Array.isArray(data.IBPR) && data.IBPR.length > 0) {
-        const normalized: IbprItem[] = data.IBPR.map((r: Record<string, unknown>) => {
-          const l = Number(r.likelihood) || 1;
-          const s = Number(r.severity) || 1;
-          const score = Number(r.riskScore) || l * s;
-          return {
-            ...(r as unknown as IbprItem),
-            likelihood: l,
-            severity: s,
-            riskScore: score,
-            tingkatRisiko:
-              (r.tingkatRisiko as IbprItem["tingkatRisiko"]) || classifyIbprScore(score),
-          };
-        });
-        setIbprItems(normalized);
-        localStorage.setItem(LS_IBPR, JSON.stringify(normalized));
-      }
-      if (Array.isArray(data.Kebutuhan_SDM) && data.Kebutuhan_SDM.length > 0) {
-        const normalizedNeeds: PersonnelNeed[] = data.Kebutuhan_SDM.map(
-          (r: Record<string, unknown>) => ({
-            ...(r as unknown as PersonnelNeed),
-            tempatDilayani: Number(r.tempatDilayani) || 1,
-            shiftPerHari: Number(r.shiftPerHari) || 3,
-            orangPerShift: Number(r.orangPerShift) || 1,
-            koefisien: Number(r.koefisien) || 1.21,
-            indeks: Number(r.indeks) || 1.04,
-            kebutuhanHitungan: Number(r.kebutuhanHitungan) || 0,
-            kebutuhanDitetapkan: Number(r.kebutuhanDitetapkan) || 0,
-            organik: Number(r.organik) || 0,
-            nonOrganik: Number(r.nonOrganik) || 0,
-            jumlahEksisting: Number(r.jumlahEksisting) || 0,
-            selisih: Number(r.selisih) || 0,
-          })
-        );
-        setPersonnelNeeds(normalizedNeeds);
-        localStorage.setItem(LS_NEEDS, JSON.stringify(normalizedNeeds));
-      }
-      if (Array.isArray(data.Personel) && data.Personel.length > 0) {
-        setPersonnelRoster(data.Personel as PersonnelRecord[]);
-        localStorage.setItem(LS_ROSTER, JSON.stringify(data.Personel));
-      }
-      if (Array.isArray(data.Temuan_Stasiun) && data.Temuan_Stasiun.length > 0) {
-        setTemuanStasiun(data.Temuan_Stasiun as TemuanStasiunItem[]);
-        localStorage.setItem(LS_TEMUAN, JSON.stringify(data.Temuan_Stasiun));
-      }
-      if (Array.isArray(data.Pelatihan_Jadwal) && data.Pelatihan_Jadwal.length > 0) {
-        setTrainingSchedules(data.Pelatihan_Jadwal as TrainingScheduleItem[]);
-        localStorage.setItem(LS_TRAINING, JSON.stringify(data.Pelatihan_Jadwal));
-      }
-      if (Array.isArray(data.Fasilitas) && data.Fasilitas.length > 0) {
-        setFacilities(data.Fasilitas as FacilityItem[]);
-        localStorage.setItem(LS_FACILITIES, JSON.stringify(data.Fasilitas));
-      }
-      setSyncStatus("ok");
-      setLastSyncedAt(new Date().toLocaleTimeString("id-ID"));
-      setSyncMessage("Berhasil sinkron dari Google Sheets.");
-    } catch (err) {
-      setSyncStatus("error");
-      setSyncMessage(String(err));
-    }
-  }, [sheetsUrl]);
+    },
+    [sheetsUrl]
+  );
 
   const pushAllToSheets = useCallback(async () => {
     await pushToSheets({
@@ -400,6 +495,9 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         setTemuanStasiun(lsTemuan ? JSON.parse(lsTemuan) : temuanR || []);
         setTrainingSchedules(lsTraining ? JSON.parse(lsTraining) : DEFAULT_TRAININGS);
         setFacilities(lsFacilities ? JSON.parse(lsFacilities) : DEFAULT_FACILITIES);
+
+        // Auto-pull latest data from connected Google Sheets on initial load
+        void pullFromSheets(savedUrl, { silent: true });
       } catch (err) {
         console.error("Failed loading initial data", err);
       } finally {
@@ -410,7 +508,34 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     return () => {
       active = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshUser]);
+
+  // Auto-sync when returning to tab (after editing in Google Spreadsheet) or every 30s
+  useEffect(() => {
+    if (!user) return;
+    let lastPull = Date.now();
+    const triggerAutoPull = () => {
+      const now = Date.now();
+      if (now - lastPull < 8000) return;
+      lastPull = now;
+      void pullFromSheets(undefined, { silent: true });
+    };
+    const onFocus = () => triggerAutoPull();
+    const onVis = () => {
+      if (document.visibilityState === "visible") triggerAutoPull();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVis);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") triggerAutoPull();
+    }, 30000);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVis);
+      window.clearInterval(timer);
+    };
+  }, [user, pullFromSheets]);
 
   const allAssets = useMemo<AnyAsset[]>(
     () => [...stasiunList, ...jplList, ...rumahList],

@@ -42,6 +42,7 @@ const SHEET_SCHEMAS = {
     "assetName",
     "assetType",
     "daop",
+    "team",
     "jabatan",
     "tempatDilayani",
     "shiftPerHari",
@@ -71,12 +72,15 @@ const SHEET_SCHEMAS = {
     "empSubgroup",
     "assetId",
     "lokasi",
+    "kedudukan",
     "wilayah",
     "statusKepegawaian",
+    "tanggalLahir",
     "tmtBekerja",
     "tmtOrganik",
     "tmtJabatan",
     "tmtPensiun",
+    "tahunPensiun",
     "ijazah",
     "jurusan",
     "noTelepon",
@@ -86,6 +90,11 @@ const SHEET_SCHEMAS = {
     "statusAktif",
     "mutasiStatus",
     "mutasiKeterangan",
+    "prevPosisi",
+    "prevArea",
+    "prevKedudukan",
+    "mandatoryCount",
+    "nonMandatoryCount",
   ],
   Temuan_Stasiun: [
     "id",
@@ -149,18 +158,29 @@ function getOrCreateSheet(name) {
   return sheet;
 }
 
+function formatCellValue(val) {
+  if (val instanceof Date && !isNaN(val.getTime())) {
+    return Utilities.formatDate(val, Session.getScriptTimeZone(), "yyyy-MM-dd");
+  }
+  return val;
+}
+
 function readSheetObjects(name) {
   const sheet = getOrCreateSheet(name);
   const lastRow = sheet.getLastRow();
-  const headers = SHEET_SCHEMAS[name];
-  if (lastRow <= 1) return [];
+  const lastCol = Math.max(sheet.getLastColumn(), (SHEET_SCHEMAS[name] || []).length);
+  if (lastRow <= 1 || lastCol === 0) return [];
+  const headerRow = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map((h) => String(h || "").trim());
+  const fallbackHeaders = SHEET_SCHEMAS[name] || [];
+  const headers = headerRow.some(Boolean) ? headerRow : fallbackHeaders;
   const values = sheet.getRange(2, 1, lastRow - 1, headers.length).getValues();
   return values
-    .filter((row) => String(row[0] || "").trim() !== "")
+    .filter((row) => row.some((cell) => String(cell || "").trim() !== ""))
     .map((row) => {
       const obj = {};
       headers.forEach((h, idx) => {
-        obj[h] = row[idx];
+        if (!h) return;
+        obj[h] = formatCellValue(row[idx]);
       });
       return obj;
     });

@@ -35,6 +35,9 @@ export function SheetsSyncModal({
   const handleSave = () => {
     setSheetsUrl(draftUrl);
     setSheetsEditUrl(draftEditUrl);
+    if (draftUrl.trim()) {
+      void pullFromSheets(draftUrl.trim());
+    }
   };
 
   return (
@@ -124,7 +127,7 @@ export function SheetsSyncModal({
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <button
-              onClick={pullFromSheets}
+              onClick={() => pullFromSheets()}
               disabled={syncStatus === "syncing"}
               className="flex items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
             >

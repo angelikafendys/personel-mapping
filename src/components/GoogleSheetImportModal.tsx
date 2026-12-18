@@ -209,7 +209,7 @@ export function GoogleSheetImportModal({
                   <span className="text-[11px] text-emerald-900">Webhook 2-Arah aktif:</span>
                   <button
                     type="button"
-                    onClick={pullFromSheets}
+                    onClick={() => pullFromSheets()}
                     className="rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
                   >
                     Pull dari Webhook
