@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import * as XLSX from "xlsx";
 import {
@@ -12,6 +12,7 @@ import {
   FileUp,
   GraduationCap,
   Plus,
+  RefreshCw,
   Search,
   Trash2,
   UserPlus,
@@ -37,6 +38,9 @@ export default function PersonelPage() {
     personnelNeeds,
     personnelRoster,
     trainingSchedules,
+    syncStatus,
+    lastSyncedAt,
+    pullFromSheets,
     upsertPersonnelNeed,
     bulkImportPersonnelNeeds,
     deletePersonnel,
@@ -44,7 +48,15 @@ export default function PersonelPage() {
     deleteTraining,
   } = useAppData();
 
-  const [tab, setTab] = useState<"roster" | "pelatihan" | "kebutuhan">("roster");
+  const [tab, setTab] = useState<"roster" | "mutasi" | "pelatihan" | "kebutuhan">("roster");
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const t = new URLSearchParams(window.location.search).get("tab");
+    if (t === "mutasi" || t === "pelatihan" || t === "kebutuhan" || t === "roster") {
+      setTab(t);
+    }
+  }, []);
   const [search, setSearch] = useState("");
   const [daopFilter, setDaopFilter] = useState("ALL");
   const [jabatanFilter, setJabatanFilter] = useState("ALL");
@@ -164,6 +176,25 @@ export default function PersonelPage() {
         .map((p) => ({ person: p, cert: getSoonestCertExpiry(p) })),
     [filteredRoster, page]
   );
+
+  const mutasiRecords = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return personnelRoster.filter((p) => {
+      if (p.mutasiStatus !== "Mutasi/Rotasi" && p.mutasiStatus !== "Baru") return false;
+      if (daopFilter !== "ALL" && p.wilayah !== daopFilter) return false;
+      if (jabatanFilter !== "ALL" && p.jabatan !== jabatanFilter) return false;
+      if (mutasiFilter !== "ALL" && p.mutasiStatus !== mutasiFilter) return false;
+      if (
+        q &&
+        !`${p.nama} ${p.nipp} ${p.lokasi} ${p.kedudukan || ""} ${p.prevKedudukan || ""} ${p.posisiAsli || ""} ${p.prevPosisi || ""} ${p.mutasiKeterangan || ""}`
+          .toLowerCase()
+          .includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [personnelRoster, daopFilter, jabatanFilter, mutasiFilter, search]);
 
   const trainingTotals = useMemo(() => {
     let mand = 0;
@@ -304,7 +335,7 @@ export default function PersonelPage() {
             </h1>
           </div>
           <p className="mt-1 text-xs text-slate-500">
-            Data pekerja riil <b>{personnelRoster.length.toLocaleString("id-ID")}</b> pegawai (Update Nov 2026) dengan pelacakan historis rotasi/mutasi dari Okt 2026 (<b>{mutasiSummary.mutasi} mutasi</b>, <b>{mutasiSummary.baru} baru</b>).
+            Data pekerja <b>{personnelRoster.length.toLocaleString("id-ID")}</b> pegawai terintegrasi real-time dengan Google Spreadsheet &amp; pelacakan rotasi/mutasi otomatis (<b>{mutasiSummary.mutasi} mutasi/rotasi</b>, <b>{mutasiSummary.baru} baru</b>).
           </p>
         </div>
 
@@ -318,6 +349,19 @@ export default function PersonelPage() {
             }`}
           >
             Roster Pekerja ({personnelRoster.length})
+          </button>
+          <button
+            onClick={() => {
+              setTab("mutasi");
+              setPage(1);
+            }}
+            className={`rounded-xl px-3.5 py-2 text-xs font-bold ${
+              tab === "mutasi"
+                ? "bg-amber-600 text-white"
+                : "border border-amber-200 bg-amber-50/70 text-amber-900"
+            }`}
+          >
+            Rotasi &amp; Mutasi ({mutasiSummary.mutasi + mutasiSummary.baru})
           </button>
           <button
             onClick={() => setTab("pelatihan")}
@@ -493,7 +537,7 @@ export default function PersonelPage() {
                 <tr>
                   <th className="px-3 py-2.5">NIPP / Nama</th>
                   <th className="px-3 py-2.5">Posisi &amp; Area</th>
-                  <th className="px-3 py-2.5">Rotasi / Mutasi (Okt &rarr; Nov)</th>
+                  <th className="px-3 py-2.5">Rotasi / Mutasi (Real-Time)</th>
                   <th className="px-3 py-2.5">Pelatihan (Mand / Non)</th>
                   <th className="px-3 py-2.5">Sertifikasi &amp; Pensiun</th>
                   <th className="px-3 py-2.5 text-right">Aksi</th>
@@ -622,6 +666,113 @@ export default function PersonelPage() {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* TAB 1B: DAFTAR PERSONEL ROTASI & MUTASI (REAL-TIME) */}
+      {tab === "mutasi" && (
+        <div className="space-y-4 rounded-2xl border border-amber-200 bg-white p-5 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+            <div>
+              <h2 className="text-base font-bold text-slate-900">
+                Daftar Personel Mengalami Rotasi &amp; Mutasi (Real-Time)
+              </h2>
+              <p className="text-xs text-slate-500">
+                Menampilkan seluruh personel yang mengalami perubahan posisi, area kerja, atau kedudukan dari Google Spreadsheet, impor Excel, maupun edit langsung.
+                {lastSyncedAt ? ` Terakhir sinkron: ${lastSyncedAt}.` : ""}
+              </p>
+            </div>
+            <button
+              onClick={() => pullFromSheets()}
+              disabled={syncStatus === "syncing"}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${syncStatus === "syncing" ? "animate-spin" : ""}`} />
+              Tarik Perubahan Spreadsheet
+            </button>
+          </div>
+
+          <div className="max-h-[600px] overflow-auto rounded-xl border border-slate-200">
+            <table className="w-full text-left text-xs">
+              <thead className="sticky top-0 bg-slate-50 text-[11px] uppercase text-slate-500">
+                <tr>
+                  <th className="px-3 py-2.5">NIPP / Nama</th>
+                  <th className="px-3 py-2.5">Posisi / Kedudukan Sebelumnya</th>
+                  <th className="px-3 py-2.5">Posisi / Kedudukan Terkini</th>
+                  <th className="px-3 py-2.5">Keterangan Perubahan</th>
+                  <th className="px-3 py-2.5">Status</th>
+                  <th className="px-3 py-2.5 text-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {mutasiRecords.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="px-3 py-6 text-center text-slate-500">
+                      Tidak ada personel yang mengalami rotasi/mutasi pada filter ini.
+                    </td>
+                  </tr>
+                ) : (
+                  mutasiRecords.slice(0, 200).map((person) => (
+                    <tr key={person.id} className="hover:bg-slate-50">
+                      <td className="px-3 py-2.5 whitespace-nowrap">
+                        <div className="font-bold text-slate-900">{person.nama}</div>
+                        <div className="font-mono text-[10px] text-slate-500">NIPP: {person.nipp}</div>
+                      </td>
+                      <td className="px-3 py-2.5 text-[11px] text-slate-600">
+                        {person.mutasiStatus === "Baru" ? (
+                          <span className="italic text-slate-400">Personel baru masuk</span>
+                        ) : (
+                          <>
+                            <div className="font-medium text-slate-700">{person.prevPosisi || "-"}</div>
+                            <div className="text-[10px] text-slate-500">
+                              Kedudukan: {person.prevKedudukan || person.prevArea || "-"}
+                            </div>
+                          </>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 text-[11px] text-slate-800">
+                        <div className="font-semibold">{person.posisiAsli || person.jabatan}</div>
+                        <div className="text-[10px] text-blue-700">
+                          Kedudukan: {person.kedudukan || person.personnelArea || "-"}
+                        </div>
+                      </td>
+                      <td className="max-w-xs px-3 py-2.5 text-[11px] text-slate-600">
+                        {person.mutasiKeterangan || "-"}
+                      </td>
+                      <td className="px-3 py-2.5 whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            person.mutasiStatus === "Mutasi/Rotasi"
+                              ? "bg-amber-100 text-amber-900"
+                              : "bg-blue-100 text-blue-800"
+                          }`}
+                        >
+                          {person.mutasiStatus}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                        <button
+                          onClick={() => {
+                            setEditingPerson(person);
+                            setPersonModalOpen(true);
+                          }}
+                          className="inline-flex items-center gap-1 font-semibold text-blue-600 hover:underline"
+                        >
+                          <Edit3 className="h-3.5 w-3.5" />
+                          Edit
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+          {mutasiRecords.length > 200 && (
+            <p className="text-[11px] text-slate-500">
+              Menampilkan 200 dari {mutasiRecords.length.toLocaleString("id-ID")} personel. Gunakan kotak pencarian di atas untuk menyaring nama, NIPP, atau kedudukan tertentu.
+            </p>
+          )}
         </div>
       )}
 

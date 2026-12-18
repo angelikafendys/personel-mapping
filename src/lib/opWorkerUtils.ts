@@ -78,17 +78,23 @@ export function parseDataPekerjaOpRows(
 
     const prev = existingMap.get(nipp);
     let mutasiStatus: PersonnelRecord["mutasiStatus"] = "Tetap";
-    let mutasiKeterangan = prev?.mutasiKeterangan || "Terdaftar pada periode ini";
+    let mutasiKeterangan = prev?.mutasiKeterangan || "Terdaftar pada periode terkini";
+    let prevPosisi = prev?.prevPosisi;
+    let prevArea = prev?.prevArea;
+    let prevKedudukan = prev?.prevKedudukan;
     if (!prev) {
       mutasiStatus = "Baru";
-      mutasiKeterangan = "Pekerja baru ditambahkan";
+      mutasiKeterangan = "Personel baru ditambahkan";
     } else if (
       (prev.posisiAsli && posisi && prev.posisiAsli !== posisi) ||
       (prev.personnelArea && area && prev.personnelArea !== area) ||
       (prev.kedudukan && kedudukan && prev.kedudukan !== kedudukan)
     ) {
       mutasiStatus = "Mutasi/Rotasi";
-      mutasiKeterangan = `Sebelumnya: ${prev.posisiAsli || prev.jabatan} (${prev.kedudukan || prev.personnelArea || prev.wilayah}) -> Baru: ${posisi} (${kedudukan || area})`;
+      prevPosisi = prev.posisiAsli || prev.jabatan;
+      prevArea = prev.personnelArea || prev.wilayah;
+      prevKedudukan = prev.kedudukan || prev.lokasi;
+      mutasiKeterangan = `Sebelumnya: ${prevPosisi} (${prevKedudukan || prevArea}) -> Baru: ${posisi} (${kedudukan || area})`;
     }
 
     const empSub = String(r["EMP. SUBGROUP"] || r["PY GROUP"] || "").trim();
@@ -137,6 +143,9 @@ export function parseDataPekerjaOpRows(
       statusAktif: "Aktif",
       mutasiStatus,
       mutasiKeterangan,
+      prevPosisi,
+      prevArea,
+      prevKedudukan,
       mandatoryCount: prev?.mandatoryCount || 0,
       nonMandatoryCount: prev?.nonMandatoryCount || 0,
       recentTrainings: prev?.recentTrainings || [],

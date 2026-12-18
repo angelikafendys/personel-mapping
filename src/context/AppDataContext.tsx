@@ -43,6 +43,53 @@ function normalizeSheetDate(val: unknown): string {
   return s;
 }
 
+function detectPersonnelMutation(
+  prevRecord: PersonnelRecord | undefined,
+  incoming: PersonnelRecord
+): PersonnelRecord {
+  const clean = (v?: string) => (v && v !== "-" ? v.trim() : "");
+  if (!prevRecord) {
+    if (incoming.mutasiStatus) return incoming;
+    return {
+      ...incoming,
+      mutasiStatus: "Baru",
+      mutasiKeterangan: incoming.mutasiKeterangan || "Personel baru ditambahkan (Real-Time)",
+    };
+  }
+
+  const prevPos = clean(prevRecord.posisiAsli) || clean(prevRecord.jabatan);
+  const nextPos = clean(incoming.posisiAsli) || clean(incoming.jabatan);
+  const prevKed = clean(prevRecord.kedudukan) || clean(prevRecord.lokasi);
+  const nextKed = clean(incoming.kedudukan) || clean(incoming.lokasi);
+  const prevArea = clean(prevRecord.personnelArea) || clean(prevRecord.wilayah);
+  const nextArea = clean(incoming.personnelArea) || clean(incoming.wilayah);
+
+  const posChanged = Boolean(prevPos && nextPos && prevPos !== nextPos);
+  const kedChanged = Boolean(prevKed && nextKed && prevKed !== nextKed);
+  const areaChanged = Boolean(prevArea && nextArea && prevArea !== nextArea);
+
+  if (posChanged || kedChanged || areaChanged) {
+    const stamp = new Date().toLocaleDateString("id-ID");
+    return {
+      ...incoming,
+      mutasiStatus: "Mutasi/Rotasi",
+      prevPosisi: prevPos,
+      prevArea,
+      prevKedudukan: prevKed,
+      mutasiKeterangan: `Update Real-Time (${stamp}): ${prevPos} (${prevKed || prevArea}) -> ${nextPos} (${nextKed || nextArea})`,
+    };
+  }
+
+  return {
+    ...incoming,
+    mutasiStatus: incoming.mutasiStatus || prevRecord.mutasiStatus || "Tetap",
+    mutasiKeterangan: incoming.mutasiKeterangan || prevRecord.mutasiKeterangan,
+    prevPosisi: incoming.prevPosisi || prevRecord.prevPosisi,
+    prevArea: incoming.prevArea || prevRecord.prevArea,
+    prevKedudukan: incoming.prevKedudukan || prevRecord.prevKedudukan,
+  };
+}
+
 export interface SdmMeta {
   mutasiCount: number;
   keluarCount: number;
@@ -365,8 +412,20 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
               nonMandatoryCount: Number(r.nonMandatoryCount) || 0,
             })
           ).filter((p: PersonnelRecord) => p.nipp || p.nama);
-          setPersonnelRoster(normalizedRoster);
-          localStorage.setItem(LS_ROSTER, JSON.stringify(normalizedRoster));
+          setPersonnelRoster((prev) => {
+            const prevByKey = new Map<string, PersonnelRecord>();
+            prev.forEach((p) => {
+              if (p.id) prevByKey.set(p.id, p);
+              if (p.nipp) prevByKey.set(p.nipp, p);
+            });
+            const merged = normalizedRoster.map((inc) =>
+              detectPersonnelMutation(prevByKey.get(inc.id) || prevByKey.get(inc.nipp), inc)
+            );
+            try {
+              localStorage.setItem(LS_ROSTER, JSON.stringify(merged));
+            } catch {}
+            return merged;
+          });
         }
         if (Array.isArray(data.Temuan_Stasiun) && data.Temuan_Stasiun.length > 0) {
           const normalizedTemuan: TemuanStasiunItem[] = data.Temuan_Stasiun.map(
@@ -517,7 +576,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     let lastPull = Date.now();
     const triggerAutoPull = () => {
       const now = Date.now();
-      if (now - lastPull < 8000) return;
+      if (now - lastPull < 3000) return;
       lastPull = now;
       void pullFromSheets(undefined, { silent: true });
     };
@@ -529,7 +588,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     document.addEventListener("visibilitychange", onVis);
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") triggerAutoPull();
-    }, 30000);
+    }, 15000);
     return () => {
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVis);
@@ -618,31 +677,40 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
 
   const addOrUpdatePersonnel = useCallback(
     async (person: PersonnelRecord) => {
+      let enriched = person;
       setPersonnelRoster((prev) => {
+        const existing = prev.find((p) => p.id === person.id || p.nipp === person.nipp);
+        enriched = detectPersonnelMutation(existing, person);
         const idx = prev.findIndex((p) => p.id === person.id);
-        const next = idx >= 0 ? prev.map((p) => (p.id === person.id ? person : p)) : [person, ...prev];
+        const next = idx >= 0 ? prev.map((p) => (p.id === person.id ? enriched : p)) : [enriched, ...prev];
         try {
           localStorage.setItem(LS_ROSTER, JSON.stringify(next));
         } catch {}
         return next;
       });
-      await pushToSheets({ action: "upsert", sheet: "Personel", item: person });
+      await pushToSheets({ action: "upsert", sheet: "Personel", item: enriched });
     },
     [pushToSheets]
   );
 
   const bulkImportPersonnel = useCallback(
     async (people: PersonnelRecord[]) => {
+      let enrichedPeople = people;
       setPersonnelRoster((prev) => {
         const map = new Map(prev.map((p) => [p.id, p]));
-        people.forEach((p) => map.set(p.id, p));
+        enrichedPeople = people.map((p) => detectPersonnelMutation(map.get(p.id), p));
+        enrichedPeople.forEach((p) => map.set(p.id, p));
         const next = Array.from(map.values());
         try {
           localStorage.setItem(LS_ROSTER, JSON.stringify(next));
         } catch {}
         return next;
       });
-      await pushToSheets({ action: "bulk_upsert", sheet: "Personel", items: people.slice(0, 500) });
+      await pushToSheets({
+        action: "bulk_upsert",
+        sheet: "Personel",
+        items: enrichedPeople.slice(0, 500),
+      });
     },
     [pushToSheets]
   );

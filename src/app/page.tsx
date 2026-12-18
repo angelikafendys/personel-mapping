@@ -13,6 +13,7 @@ import {
   Edit3,
   FileSpreadsheet,
   MapPin,
+  RefreshCw,
   Search,
   ShieldAlert,
   TrainFront,
@@ -46,6 +47,9 @@ export default function DashboardPage() {
     personnelRoster,
     sdmMeta,
     temuanStasiun,
+    syncStatus,
+    lastSyncedAt,
+    pullFromSheets,
     deletePersonnel,
     getAssetRisk,
   } = useAppData();
@@ -54,6 +58,7 @@ export default function DashboardPage() {
   const [jabatanFilter, setJabatanFilter] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [mutasiSearch, setMutasiSearch] = useState<string>("");
+  const [mutasiStatusFilter, setMutasiStatusFilter] = useState<"ALL" | "Mutasi/Rotasi" | "Baru">("ALL");
 
   // Kelola Manajemen Personel state
   const [mgmtTab, setMgmtTab] = useState<"daftar" | "kebutuhan">("daftar");
@@ -208,7 +213,13 @@ export default function DashboardPage() {
     const baruList = scoped.filter((p) => p.mutasiStatus === "Baru");
     const tetapCount = scoped.filter((p) => !p.mutasiStatus || p.mutasiStatus === "Tetap").length;
     const q = mutasiSearch.trim().toLowerCase();
-    const preview = [...mutasiList, ...baruList].filter((p) => {
+    const baseList =
+      mutasiStatusFilter === "Mutasi/Rotasi"
+        ? mutasiList
+        : mutasiStatusFilter === "Baru"
+        ? baruList
+        : [...mutasiList, ...baruList];
+    const preview = baseList.filter((p) => {
       if (!q) return true;
       return `${p.nama} ${p.nipp} ${p.kedudukan || ""} ${p.prevKedudukan || ""} ${p.posisiAsli || ""} ${p.prevPosisi || ""} ${p.mutasiKeterangan || ""}`
         .toLowerCase()
@@ -219,10 +230,10 @@ export default function DashboardPage() {
       baru: baruList.length,
       tetap: tetapCount,
       keluar: sdmMeta.keluarCount,
-      preview: preview.slice(0, 15),
+      preview: preview.slice(0, 25),
       totalMatched: preview.length,
     };
-  }, [personnelRoster, selectedDaop, mutasiSearch, sdmMeta.keluarCount]);
+  }, [personnelRoster, selectedDaop, mutasiSearch, mutasiStatusFilter, sdmMeta.keluarCount]);
 
   const assetMap = useMemo(() => {
     const m = new Map<string, (typeof stasiunList)[0] | (typeof jplList)[0] | (typeof rumahList)[0]>();
@@ -392,7 +403,7 @@ export default function DashboardPage() {
             <p className="mt-1 text-2xl font-bold text-slate-900">{rosterSummary.total} org</p>
             <p className="mt-0.5 text-[11px] text-slate-500">
               PJL: <b>{rosterSummary.pjl}</b> &middot; PPKA: <b>{rosterSummary.ppka}</b> &middot; Langsir:{" "}
-              <b>{rosterSummary.langsir}</b> &middot; Mutasi (Okt&rarr;Nov):{" "}
+              <b>{rosterSummary.langsir}</b> &middot; Rotasi/Mutasi:{" "}
               <b className="text-amber-700">{rosterSummary.mutasi}</b>
             </p>
           </div>
@@ -427,7 +438,7 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {/* Rekap Personel Rotasi & Mutasi (Okt -> Nov 2026) */}
+      {/* Monitoring Rotasi & Mutasi Personel (Real-Time) */}
       <div className="rounded-2xl border border-amber-200 bg-white p-5 shadow-sm">
         <div className="flex flex-col justify-between gap-3 border-b border-slate-100 pb-3 sm:flex-row sm:items-center">
           <div className="flex items-center gap-2.5">
@@ -435,15 +446,29 @@ export default function DashboardPage() {
               <ArrowRightLeft className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-slate-900">
-                Rekap Personel Rotasi &amp; Mutasi (Okt &rarr; Nov 2026)
-              </h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base font-bold text-slate-900">
+                  Daftar Personel Rotasi &amp; Mutasi (Real-Time)
+                </h2>
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700 border border-emerald-200">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                  Auto-Sync Aktif {lastSyncedAt ? `(${lastSyncedAt})` : ""}
+                </span>
+              </div>
               <p className="text-xs text-slate-500">
-                Perbandingan posisi, area kerja, dan kedudukan antara data Oktober dan November 2026.
+                Terintegrasi langsung dengan perubahan dari Google Spreadsheet, impor Excel, dan edit data personel kapanpun.
               </p>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => pullFromSheets()}
+              disabled={syncStatus === "syncing"}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${syncStatus === "syncing" ? "animate-spin" : ""}`} />
+              Tarik Perubahan
+            </button>
             <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-900">
               Mutasi/Rotasi: {mutasiRecap.mutasi.toLocaleString("id-ID")}
             </span>
@@ -460,34 +485,48 @@ export default function DashboardPage() {
         </div>
 
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-          <div className="relative w-full max-w-sm">
-            <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
-            <input
-              value={mutasiSearch}
-              onChange={(e) => setMutasiSearch(e.target.value)}
-              placeholder="Cari nama, NIPP, atau kedudukan mutasi..."
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-3 text-xs focus:border-amber-500 focus:bg-white focus:outline-none"
-            />
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative w-64 sm:w-80">
+              <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+              <input
+                value={mutasiSearch}
+                onChange={(e) => setMutasiSearch(e.target.value)}
+                placeholder="Cari nama, NIPP, atau kedudukan mutasi..."
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-3 text-xs focus:border-amber-500 focus:bg-white focus:outline-none"
+              />
+            </div>
+            <select
+              value={mutasiStatusFilter}
+              onChange={(e) =>
+                setMutasiStatusFilter(e.target.value as "ALL" | "Mutasi/Rotasi" | "Baru")
+              }
+              className="rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-1.5 text-xs font-semibold text-amber-900"
+            >
+              <option value="ALL">Semua Perubahan ({mutasiRecap.mutasi + mutasiRecap.baru})</option>
+              <option value="Mutasi/Rotasi">Hanya Mutasi/Rotasi ({mutasiRecap.mutasi})</option>
+              <option value="Baru">Hanya Personel Baru ({mutasiRecap.baru})</option>
+            </select>
           </div>
-          <Link href="/personel" className="text-xs font-bold text-blue-600 hover:underline">
-            Lihat Semua di Personel &amp; SDM ({mutasiRecap.totalMatched.toLocaleString("id-ID")}) &rarr;
+          <Link href="/personel?tab=mutasi" className="text-xs font-bold text-blue-600 hover:underline">
+            Lihat Semua Daftar Rotasi/Mutasi ({mutasiRecap.totalMatched.toLocaleString("id-ID")}) &rarr;
           </Link>
         </div>
 
-        <div className="mt-3 overflow-x-auto rounded-xl border border-slate-200">
+        <div className="mt-3 max-h-[400px] overflow-auto rounded-xl border border-slate-200">
           <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 text-[11px] uppercase text-slate-500">
+            <thead className="sticky top-0 bg-slate-50 text-[11px] uppercase text-slate-500">
               <tr>
                 <th className="px-3 py-2">NIPP / Nama</th>
-                <th className="px-3 py-2">Dari (Okt 2026)</th>
-                <th className="px-3 py-2">Ke (Nov 2026)</th>
+                <th className="px-3 py-2">Posisi / Kedudukan Sebelumnya</th>
+                <th className="px-3 py-2">Posisi / Kedudukan Terkini</th>
+                <th className="px-3 py-2">Keterangan Perubahan</th>
                 <th className="px-3 py-2">Status</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {mutasiRecap.preview.length === 0 ? (
                 <tr>
-                  <td colSpan={4} className="px-3 py-4 text-center text-slate-500">
+                  <td colSpan={5} className="px-3 py-4 text-center text-slate-500">
                     Tidak ada data rotasi/mutasi yang cocok dengan filter ini.
                   </td>
                 </tr>
@@ -500,7 +539,7 @@ export default function DashboardPage() {
                     </td>
                     <td className="px-3 py-2 text-[11px] text-slate-600">
                       {p.mutasiStatus === "Baru" ? (
-                        <span className="italic text-slate-400">Belum terdaftar di Okt</span>
+                        <span className="italic text-slate-400">Personel baru masuk</span>
                       ) : (
                         <>
                           <div className="font-medium text-slate-700">{p.prevPosisi || "-"}</div>
@@ -515,6 +554,9 @@ export default function DashboardPage() {
                       <div className="text-[10px] text-blue-700">
                         Kedudukan: {p.kedudukan || p.personnelArea || "-"}
                       </div>
+                    </td>
+                    <td className="max-w-xs px-3 py-2 text-[10px] text-slate-600">
+                      {p.mutasiKeterangan || "-"}
                     </td>
                     <td className="px-3 py-2 whitespace-nowrap">
                       <span
